@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
-import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls'
-import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer'
-import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass'
-import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass'
-import { OutlinePass } from 'three/examples/jsm/postprocessing/OutlinePass'
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js'
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js'
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js'
+import { OutlinePass } from 'three/examples/jsm/postprocessing/OutlinePass.js'
 import * as d3 from 'd3-force'
 import './Graph3DThreeJS.css'
 
@@ -63,18 +63,18 @@ const saveThresholdToStorage = (threshold: number): void => {
 
 export default function Graph3DThreeJS({ dataItems, onNodeClick, loading }: Props) {
     const mountRef = useRef<HTMLDivElement>(null)
-    const sceneRef = useRef<THREE.Scene>()
-    const rendererRef = useRef<THREE.WebGLRenderer>()
-    const cameraRef = useRef<THREE.PerspectiveCamera>()
-    const controlsRef = useRef<OrbitControls>()
-    const composerRef = useRef<EffectComposer>()
-    const outlinePassRef = useRef<OutlinePass>()
-    const simulationRef = useRef<d3.Simulation<Node, Link>>()
+    const sceneRef = useRef<THREE.Scene | null>(null)
+    const rendererRef = useRef<THREE.WebGLRenderer | null>(null)
+    const cameraRef = useRef<THREE.PerspectiveCamera | null>(null)
+    const controlsRef = useRef<OrbitControls | null>(null)
+    const composerRef = useRef<EffectComposer | null>(null)
+    const outlinePassRef = useRef<OutlinePass | null>(null)
+    const simulationRef = useRef<d3.Simulation<Node, Link> | null>(null)
     const nodeObjectsRef = useRef<Map<string, THREE.Mesh>>(new Map())
     const lineObjectsRef = useRef<THREE.LineSegments[]>([])
     const textureLoaderRef = useRef(new THREE.TextureLoader())
     const textureCacheRef = useRef<Map<string, THREE.Texture>>(new Map())
-    const animationIdRef = useRef<number>()
+    const animationIdRef = useRef<number | null>(null)
     const raycasterRef = useRef(new THREE.Raycaster())
     const mouseRef = useRef(new THREE.Vector2())
     const hoveredNodeRef = useRef<Node | null>(null)
@@ -132,6 +132,15 @@ export default function Graph3DThreeJS({ dataItems, onNodeClick, loading }: Prop
     // Initialize Three.js scene
     useEffect(() => {
         if (!mountRef.current) return
+        
+        // Prevent multiple renderers
+        if (rendererRef.current) {
+            return
+        }
+
+        // Clear any existing canvases first
+        const existingCanvases = mountRef.current.querySelectorAll('canvas')
+        existingCanvases.forEach(canvas => canvas.remove())
 
         // Scene setup
         const scene = new THREE.Scene()
@@ -228,8 +237,38 @@ export default function Graph3DThreeJS({ dataItems, onNodeClick, loading }: Prop
 
         return () => {
             window.removeEventListener('resize', handleResize)
-            mountRef.current?.removeChild(renderer.domElement)
-            renderer.dispose()
+            
+            // Stop animation loop
+            if (animationIdRef.current) {
+                cancelAnimationFrame(animationIdRef.current)
+                animationIdRef.current = null
+            }
+
+            // Clean up Three.js resources
+            if (rendererRef.current) {
+                // Remove canvas from DOM
+                if (mountRef.current && rendererRef.current.domElement.parentNode === mountRef.current) {
+                    mountRef.current.removeChild(rendererRef.current.domElement)
+                }
+                
+                // Dispose renderer
+                rendererRef.current.dispose()
+                rendererRef.current = null
+            }
+
+            // Clean up other references
+            if (composerRef.current) {
+                composerRef.current = null
+            }
+            
+            if (controlsRef.current) {
+                controlsRef.current.dispose()
+                controlsRef.current = null
+            }
+            
+            sceneRef.current = null
+            cameraRef.current = null
+            outlinePassRef.current = null
         }
     }, [])
 
@@ -349,7 +388,16 @@ export default function Graph3DThreeJS({ dataItems, onNodeClick, loading }: Prop
 
     // Animation loop
     useEffect(() => {
+        if (!rendererRef.current || !sceneRef.current || !cameraRef.current) {
+            return
+        }
+
         const animate = () => {
+            // Check if components are still mounted and valid
+            if (!rendererRef.current || !sceneRef.current || !cameraRef.current) {
+                return
+            }
+
             animationIdRef.current = requestAnimationFrame(animate)
 
             if (simulationRef.current) {
@@ -420,6 +468,7 @@ export default function Graph3DThreeJS({ dataItems, onNodeClick, loading }: Prop
         return () => {
             if (animationIdRef.current) {
                 cancelAnimationFrame(animationIdRef.current)
+                animationIdRef.current = null
             }
         }
     }, [graphData, autoRotate])
