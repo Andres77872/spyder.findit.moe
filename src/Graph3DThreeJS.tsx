@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
-import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js'
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js'
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js'
@@ -66,7 +65,6 @@ export default function Graph3DThreeJS({ dataItems, onNodeClick, loading }: Prop
     const sceneRef = useRef<THREE.Scene | null>(null)
     const rendererRef = useRef<THREE.WebGLRenderer | null>(null)
     const cameraRef = useRef<THREE.PerspectiveCamera | null>(null)
-    const controlsRef = useRef<OrbitControls | null>(null)
     const composerRef = useRef<EffectComposer | null>(null)
     const outlinePassRef = useRef<OutlinePass | null>(null)
     const simulationRef = useRef<d3.Simulation<Node, Link> | null>(null)
@@ -81,33 +79,40 @@ export default function Graph3DThreeJS({ dataItems, onNodeClick, loading }: Prop
     const particleSystemRef = useRef<THREE.Points | null>(null)
     const timeRef = useRef(0)
 
+    // First-person camera controls
+    const cameraRotationRef = useRef({ x: 0, y: 0 })
+    const movementRef = useRef({ forward: false, backward: false, left: false, right: false, up: false, down: false })
+    const mouseLockedRef = useRef(false)
+    const lastMouseRef = useRef({ x: 0, y: 0 })
+
     const [threshold, setThreshold] = useState(() => loadThresholdFromStorage())
-    const [autoRotate, setAutoRotate] = useState(false)
     const [hoveredNode, setHoveredNode] = useState<Node | null>(null)
     const [hoverPos, setHoverPos] = useState({ x: 0, y: 0 })
     const [selectedNode, setSelectedNode] = useState<Node | null>(null)
     const [showLabels, setShowLabels] = useState(true)
+    const [isPointerLocked, setIsPointerLocked] = useState(false)
 
+    // Create optimized node distribution
     const nodes = useMemo<Node[]>(
         () => dataItems.map((d, i) => {
-            // Create better initial distribution in 3D space
             const angle = (i / dataItems.length) * Math.PI * 2
             const layer = Math.floor(i / Math.sqrt(dataItems.length))
-            const radius = 50 + layer * 100 + Math.random() * 50
+            const radius = 100 + layer * 150 + Math.random() * 100
             
             return {
                 id: String(i), 
                 img: d.img, 
                 vector: d.vector, 
                 query: d.query,
-                x: Math.cos(angle) * radius + (Math.random() - 0.5) * 100,
-                y: Math.sin(angle) * radius + (Math.random() - 0.5) * 100,
-                z: (layer - Math.floor(Math.sqrt(dataItems.length)) / 2) * 150 + (Math.random() - 0.5) * 100
+                x: Math.cos(angle) * radius + (Math.random() - 0.5) * 150,
+                y: Math.sin(angle) * radius + (Math.random() - 0.5) * 150,
+                z: (layer - Math.floor(Math.sqrt(dataItems.length)) / 2) * 200 + (Math.random() - 0.5) * 150
             }
         }),
         [dataItems]
     )
 
+    // Calculate similarity links
     const allLinks = useMemo<Link[]>(() => {
         const links: Link[] = []
         const cosine = (a: number[], b: number[]) => {
@@ -138,33 +143,29 @@ export default function Graph3DThreeJS({ dataItems, onNodeClick, loading }: Prop
         saveThresholdToStorage(newThreshold)
     }, [])
 
-    // Create particle background for cosmic effect
+    // Create particle background
     const createParticleBackground = useCallback((scene: THREE.Scene) => {
-        const particleCount = 2000
+        const particleCount = 3000
         const positions = new Float32Array(particleCount * 3)
         const colors = new Float32Array(particleCount * 3)
         const sizes = new Float32Array(particleCount)
 
         for (let i = 0; i < particleCount; i++) {
             const i3 = i * 3
-            // Create particles in a large sphere around the scene
-            positions[i3] = (Math.random() - 0.5) * 4000
-            positions[i3 + 1] = (Math.random() - 0.5) * 4000
-            positions[i3 + 2] = (Math.random() - 0.5) * 4000
+            positions[i3] = (Math.random() - 0.5) * 6000
+            positions[i3 + 1] = (Math.random() - 0.5) * 6000
+            positions[i3 + 2] = (Math.random() - 0.5) * 6000
 
-            // Varied star colors (white, blue, purple, cyan)
             const colorType = Math.random()
-            if (colorType < 0.3) {
+            if (colorType < 0.4) {
                 colors[i3] = 1; colors[i3 + 1] = 1; colors[i3 + 2] = 1 // White
-            } else if (colorType < 0.6) {
-                colors[i3] = 0.5; colors[i3 + 1] = 0.8; colors[i3 + 2] = 1 // Blue
-            } else if (colorType < 0.8) {
-                colors[i3] = 0.8; colors[i3 + 1] = 0.2; colors[i3 + 2] = 1 // Purple
+            } else if (colorType < 0.7) {
+                colors[i3] = 0.6; colors[i3 + 1] = 0.8; colors[i3 + 2] = 1 // Blue
             } else {
                 colors[i3] = 0.2; colors[i3 + 1] = 1; colors[i3 + 2] = 1 // Cyan
             }
 
-            sizes[i] = Math.random() * 3 + 1
+            sizes[i] = Math.random() * 4 + 1
         }
 
         const geometry = new THREE.BufferGeometry()
@@ -173,9 +174,7 @@ export default function Graph3DThreeJS({ dataItems, onNodeClick, loading }: Prop
         geometry.setAttribute('size', new THREE.BufferAttribute(sizes, 1))
 
         const material = new THREE.ShaderMaterial({
-            uniforms: {
-                time: { value: 0 }
-            },
+            uniforms: { time: { value: 0 } },
             vertexShader: `
                 attribute float size;
                 attribute vec3 color;
@@ -185,22 +184,18 @@ export default function Graph3DThreeJS({ dataItems, onNodeClick, loading }: Prop
                 void main() {
                     vColor = color;
                     vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
-                    
-                    // Add subtle twinkling effect
                     float twinkle = sin(time * 0.001 + position.x * 0.01) * 0.5 + 0.5;
-                    gl_PointSize = size * (300.0 / -mvPosition.z) * (0.5 + twinkle * 0.5);
+                    gl_PointSize = size * (400.0 / -mvPosition.z) * (0.6 + twinkle * 0.4);
                     gl_Position = projectionMatrix * mvPosition;
                 }
             `,
             fragmentShader: `
                 varying vec3 vColor;
-                
                 void main() {
                     vec2 coord = gl_PointCoord - vec2(0.5);
                     float distance = length(coord);
                     float alpha = 1.0 - smoothstep(0.0, 0.5, distance);
-                    
-                    gl_FragColor = vec4(vColor, alpha);
+                    gl_FragColor = vec4(vColor, alpha * 0.8);
                 }
             `,
             transparent: true,
@@ -212,313 +207,205 @@ export default function Graph3DThreeJS({ dataItems, onNodeClick, loading }: Prop
         const particles = new THREE.Points(geometry, material)
         scene.add(particles)
         particleSystemRef.current = particles
-
-        return material
     }, [])
 
-    // Initialize Three.js scene
+    // Initialize Three.js scene with first-person controls
     useEffect(() => {
-        if (!mountRef.current) return
-        
-        // Prevent multiple renderers
-        if (rendererRef.current) {
-            return
-        }
+        if (!mountRef.current || rendererRef.current) return
 
-        // Clear any existing canvases first
-        const existingCanvases = mountRef.current.querySelectorAll('canvas')
-        existingCanvases.forEach(canvas => canvas.remove())
+        const canvas = mountRef.current
 
-        // Scene setup with deep space background
+        // Scene setup
         const scene = new THREE.Scene()
-        scene.background = new THREE.Color(0x000006) // Deep space blue-black
-        scene.fog = new THREE.FogExp2(0x000006, 0.0001) // Exponential fog for depth
+        scene.background = new THREE.Color(0x000008)
+        scene.fog = new THREE.FogExp2(0x000008, 0.00008)
         sceneRef.current = scene
 
-        // Camera setup for infinite navigation
+        // Camera setup for first-person navigation
         const camera = new THREE.PerspectiveCamera(
-            60, // Slightly wider field of view
-            mountRef.current.clientWidth / mountRef.current.clientHeight,
+            75,
+            canvas.clientWidth / canvas.clientHeight,
             0.1,
-            50000 // Much larger far plane for infinite feel
+            10000
         )
-        camera.position.set(0, 0, 500)
+        camera.position.set(0, 0, 800)
         cameraRef.current = camera
 
-        // Renderer setup with enhanced settings
+        // Renderer setup
         const renderer = new THREE.WebGLRenderer({ 
             antialias: true, 
-            alpha: false,
             powerPreference: "high-performance"
         })
-        renderer.setSize(mountRef.current.clientWidth, mountRef.current.clientHeight)
+        renderer.setSize(canvas.clientWidth, canvas.clientHeight)
         renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
         renderer.toneMapping = THREE.ACESFilmicToneMapping
-        renderer.toneMappingExposure = 1.2
-        renderer.shadowMap.enabled = true
-        renderer.shadowMap.type = THREE.PCFSoftShadowMap
-        mountRef.current.appendChild(renderer.domElement)
+        renderer.toneMappingExposure = 1.1
+        canvas.appendChild(renderer.domElement)
         rendererRef.current = renderer
 
         // Create particle background
-        const particleMaterial = createParticleBackground(scene)
+        createParticleBackground(scene)
 
-        // Post-processing setup with enhanced bloom
+        // Post-processing
         const composer = new EffectComposer(renderer)
         composer.addPass(new RenderPass(scene, camera))
         
         const bloomPass = new UnrealBloomPass(
             new THREE.Vector2(window.innerWidth, window.innerHeight),
-            0.6, // Moderate bloom strength for nice glow
-            0.4, // Balanced radius
-            0.5  // Lower threshold so nodes get a gentle glow
+            0.5, 0.4, 0.6
         )
         composer.addPass(bloomPass)
 
         const outlinePass = new OutlinePass(
             new THREE.Vector2(window.innerWidth, window.innerHeight),
-            scene,
-            camera
+            scene, camera
         )
-        outlinePass.edgeStrength = 5
-        outlinePass.edgeGlow = 2
-        outlinePass.edgeThickness = 3
-        outlinePass.pulsePeriod = 1.5
+        outlinePass.edgeStrength = 4
+        outlinePass.edgeGlow = 1.5
+        outlinePass.edgeThickness = 2
         outlinePass.visibleEdgeColor.set(0x00ffff)
-        outlinePass.hiddenEdgeColor.set(0x004455)
+        outlinePass.hiddenEdgeColor.set(0x004466)
         composer.addPass(outlinePass)
         outlinePassRef.current = outlinePass
         composerRef.current = composer
 
-        // Enhanced controls for infinite navigation
-        const controls = new OrbitControls(camera, renderer.domElement)
-        controls.enableDamping = true
-        controls.dampingFactor = 0.03 // Smoother damping
-        controls.rotateSpeed = 0.3
-        controls.zoomSpeed = 1.5
-        controls.panSpeed = 1.0
-        controls.minDistance = 1 // Allow very close inspection
-        controls.maxDistance = 10000 // Much larger max distance for infinite feel
-        controls.enablePan = true
-        controls.keyPanSpeed = 50 // Keyboard navigation
-        controls.keys = {
-            LEFT: 'ArrowLeft',
-            UP: 'ArrowUp', 
-            RIGHT: 'ArrowRight',
-            BOTTOM: 'ArrowDown'
-        }
-        controlsRef.current = controls
-
-        // Enhanced lighting for better node visibility
-        const ambientLight = new THREE.AmbientLight(0x404080, 0.6) // Brighter ambient light
+        // Lighting
+        const ambientLight = new THREE.AmbientLight(0x404080, 0.5)
         scene.add(ambientLight)
 
-        // Multiple colored lights for depth and better illumination
         const lights = [
-            { color: 0x4080ff, position: [100, 100, 100], intensity: 1.2 },
-            { color: 0xff4080, position: [-100, -100, -100], intensity: 0.8 },
-            { color: 0x80ff40, position: [100, -100, 0], intensity: 0.6 },
-            { color: 0xff8040, position: [-100, 100, 0], intensity: 0.6 }
+            { color: 0x4080ff, position: [200, 200, 200], intensity: 1.0 },
+            { color: 0xff4080, position: [-200, -200, -200], intensity: 0.7 },
+            { color: 0x80ff40, position: [200, -200, 100], intensity: 0.5 },
+            { color: 0xff8040, position: [-200, 200, -100], intensity: 0.5 }
         ]
 
         lights.forEach(({ color, position, intensity }) => {
-            const light = new THREE.PointLight(color, intensity, 1500) // Increased range
+            const light = new THREE.PointLight(color, intensity, 2000)
             light.position.set(position[0], position[1], position[2])
             scene.add(light)
         })
 
-        // Add directional light for overall illumination
-        const directionalLight = new THREE.DirectionalLight(0xffffff, 0.6) // Doubled intensity
-        directionalLight.position.set(200, 200, 100)
+        const directionalLight = new THREE.DirectionalLight(0xffffff, 0.6)
+        directionalLight.position.set(300, 300, 200)
         scene.add(directionalLight)
 
-        // Additional fill light to brighten nodes from below
-        const fillLight = new THREE.DirectionalLight(0x8888ff, 0.4)
-        fillLight.position.set(-100, -100, -200)
-        scene.add(fillLight)
-
-        // Handle resize
+        // Resize handler
         const handleResize = () => {
-            if (!mountRef.current || !cameraRef.current || !rendererRef.current || !composerRef.current) return
+            if (!canvas || !camera || !renderer || !composer) return
             
-            const width = mountRef.current.clientWidth
-            const height = mountRef.current.clientHeight
+            const width = canvas.clientWidth
+            const height = canvas.clientHeight
             
-            cameraRef.current.aspect = width / height
-            cameraRef.current.updateProjectionMatrix()
-            
-            rendererRef.current.setSize(width, height)
-            composerRef.current.setSize(width, height)
+            camera.aspect = width / height
+            camera.updateProjectionMatrix()
+            renderer.setSize(width, height)
+            composer.setSize(width, height)
         }
         window.addEventListener('resize', handleResize)
 
         return () => {
             window.removeEventListener('resize', handleResize)
-            
-            // Stop animation loop
             if (animationIdRef.current) {
                 cancelAnimationFrame(animationIdRef.current)
                 animationIdRef.current = null
             }
-
-            // Clean up Three.js resources
-            if (rendererRef.current) {
-                // Remove canvas from DOM
-                if (mountRef.current && rendererRef.current.domElement.parentNode === mountRef.current) {
-                    mountRef.current.removeChild(rendererRef.current.domElement)
-                }
-                
-                // Dispose renderer
-                rendererRef.current.dispose()
-                rendererRef.current = null
+            if (renderer && canvas && renderer.domElement.parentNode === canvas) {
+                canvas.removeChild(renderer.domElement)
             }
-
-            // Clean up other references
-            if (composerRef.current) {
-                composerRef.current = null
-            }
-            
-            if (controlsRef.current) {
-                controlsRef.current.dispose()
-                controlsRef.current = null
-            }
-            
+            renderer?.dispose()
+            rendererRef.current = null
             sceneRef.current = null
             cameraRef.current = null
+            composerRef.current = null
             outlinePassRef.current = null
             particleSystemRef.current = null
         }
     }, [createParticleBackground])
 
-    // Setup enhanced force simulation with better 3D distribution
+    // Physics simulation
     useEffect(() => {
         const simulation = d3.forceSimulation(graphData.nodes)
             .force('link', d3.forceLink(graphData.links)
                 .id((d: any) => d.id)
-                .distance((d: any) => Math.max(80, (1 - d.value) * 200 + 60)) // Minimum distance of 80
-                .strength((d: any) => Math.min(0.1, d.value * 0.2))) // Weaker link strength
+                .distance((d: any) => Math.max(100, (1 - d.value) * 250 + 80))
+                .strength((d: any) => Math.min(0.08, d.value * 0.15)))
             .force('charge', d3.forceManyBody()
-                .strength(-1200) // Much stronger repulsion
-                .distanceMin(30) // Minimum distance before repulsion kicks in
-                .distanceMax(600)) // Larger influence range
-            .force('center', d3.forceCenter(0, 0).strength(0.05)) // Weaker center force
-            .force('collision', d3.forceCollide()
-                .radius(60) // Larger collision radius
-                .strength(0.8)) // Strong collision avoidance
-            .alphaDecay(0.01) // Slower cooling for better settling
-            .velocityDecay(0.1) // Less velocity decay for more movement
+                .strength(-1500)
+                .distanceMin(40)
+                .distanceMax(800))
+            .force('center', d3.forceCenter(0, 0).strength(0.03))
+            .force('collision', d3.forceCollide().radius(70).strength(0.9))
+            .alphaDecay(0.008)
+            .velocityDecay(0.08)
 
-        // Optimized anti-clustering force - prevents nodes from getting too close
+        // Anti-clustering and 3D distribution
         let frameCount = 0
-        simulation.force('antiCluster', () => {
+        simulation.force('distribute', () => {
             frameCount++
-            // Only run every 3 frames for performance
-            if (frameCount % 3 !== 0) return
-            
-            const nodes = graphData.nodes
-            const maxChecks = Math.min(nodes.length, 50) // Limit for performance
-            
-            for (let i = 0; i < maxChecks; i++) {
-                const nodeA = nodes[i]
-                
-                // Only check nearby nodes for better performance
-                for (let j = i + 1; j < Math.min(i + 20, nodes.length); j++) {
-                    const nodeB = nodes[j]
-                    
-                    const dx = (nodeA.x || 0) - (nodeB.x || 0)
-                    const dy = (nodeA.y || 0) - (nodeB.y || 0)
-                    const dz = (nodeA.z || 0) - (nodeB.z || 0)
+            if (frameCount % 4 !== 0) return
+
+            graphData.nodes.forEach((node, i) => {
+                if (!node.vz) node.vz = 0
+
+                // Anti-clustering
+                graphData.nodes.forEach((otherNode, j) => {
+                    if (i >= j) return
+                    const dx = (node.x || 0) - (otherNode.x || 0)
+                    const dy = (node.y || 0) - (otherNode.y || 0)
+                    const dz = (node.z || 0) - (otherNode.z || 0)
                     const distance = Math.sqrt(dx * dx + dy * dy + dz * dz)
                     
-                    // If nodes are too close, push them apart
-                    if (distance < 100 && distance > 0) {
-                        const force = (100 - distance) * 0.008
+                    if (distance < 120 && distance > 0) {
+                        const force = (120 - distance) * 0.005
                         const fx = (dx / distance) * force
                         const fy = (dy / distance) * force
                         const fz = (dz / distance) * force
                         
-                        nodeA.vx = (nodeA.vx || 0) + fx
-                        nodeA.vy = (nodeA.vy || 0) + fy
-                        nodeA.vz = (nodeA.vz || 0) + fz
+                        node.vx = (node.vx || 0) + fx
+                        node.vy = (node.vy || 0) + fy
+                        node.vz = (node.vz || 0) + fz
                         
-                        nodeB.vx = (nodeB.vx || 0) - fx
-                        nodeB.vy = (nodeB.vy || 0) - fy
-                        nodeB.vz = (nodeB.vz || 0) - fz
+                        otherNode.vx = (otherNode.vx || 0) - fx
+                        otherNode.vy = (otherNode.vy || 0) - fy
+                        otherNode.vz = (otherNode.vz || 0) - fz
                     }
-                }
-            }
-        })
+                })
 
-        // Enhanced 3D force with better distribution
-        simulation.force('z3d', () => {
-            graphData.nodes.forEach(node => {
-                if (!node.vz) node.vz = 0
-                
-                // Gentle orbital motion to prevent static positioning
-                const centerDistance = Math.sqrt((node.x || 0) ** 2 + (node.y || 0) ** 2)
-                if (centerDistance > 10) {
-                    const orbitalForce = 0.005 // Much gentler orbital force
-                    node.vx = (node.vx || 0) + orbitalForce * (-(node.y || 0)) / centerDistance
-                    node.vy = (node.vy || 0) + orbitalForce * (node.x || 0) / centerDistance
-                }
-                
-                // 3D layering force - encourage distribution across Z layers
-                const totalDistance3D = Math.sqrt(
-                    (node.x || 0) ** 2 + (node.y || 0) ** 2 + (node.z || 0) ** 2
-                )
-                
-                // Push nodes away from origin in 3D space
-                if (totalDistance3D < 100) {
-                    const pushForce = (100 - totalDistance3D) * 0.002
-                    node.vx = (node.vx || 0) + ((node.x || 0) / totalDistance3D) * pushForce
-                    node.vy = (node.vy || 0) + ((node.y || 0) / totalDistance3D) * pushForce
-                    node.vz = (node.vz || 0) + ((node.z || 0) / totalDistance3D) * pushForce
-                }
-                
-                // Z-axis distribution - encourage nodes to spread in different Z layers
-                const targetZ = (parseInt(node.id) % 5 - 2) * 150 // 5 different Z layers
+                // 3D layering
+                const targetZ = (parseInt(node.id) % 7 - 3) * 180
                 const zDiff = targetZ - (node.z || 0)
-                node.vz += zDiff * 0.001 // Gentle force toward target Z layer
-                
-                node.vz *= 0.9 // Z-axis damping
+                node.vz += zDiff * 0.0008
+
+                // Boundary force
+                const distance3D = Math.sqrt((node.x || 0) ** 2 + (node.y || 0) ** 2 + (node.z || 0) ** 2)
+                if (distance3D > 1000) {
+                    const factor = 0.015
+                    node.vx = (node.vx || 0) - ((node.x || 0) / distance3D) * factor
+                    node.vy = (node.vy || 0) - ((node.y || 0) / distance3D) * factor
+                    node.vz = (node.vz || 0) - ((node.z || 0) / distance3D) * factor
+                }
+
+                node.vz *= 0.92
                 if (node.z !== undefined) {
                     node.z += node.vz
                 }
             })
         })
 
-        // Boundary force to keep nodes in a reasonable area
-        simulation.force('boundary', () => {
-            graphData.nodes.forEach(node => {
-                const maxDistance = 800
-                const distance3D = Math.sqrt(
-                    (node.x || 0) ** 2 + (node.y || 0) ** 2 + (node.z || 0) ** 2
-                )
-                
-                if (distance3D > maxDistance) {
-                    const factor = 0.02
-                    node.vx = (node.vx || 0) - ((node.x || 0) / distance3D) * factor
-                    node.vy = (node.vy || 0) - ((node.y || 0) / distance3D) * factor
-                    node.vz = (node.vz || 0) - ((node.z || 0) / distance3D) * factor
-                }
-            })
-        })
-
         simulationRef.current = simulation
-
         return () => {
             simulation.stop()
         }
     }, [graphData])
 
-    // Create/update node objects with enhanced materials
+    // Create nodes
     useEffect(() => {
         if (!sceneRef.current) return
 
         // Clear existing nodes
         nodeObjectsRef.current.forEach(obj => {
             sceneRef.current!.remove(obj)
-            // Dispose of all children in the group
             obj.children.forEach(child => {
                 if (child instanceof THREE.Mesh) {
                     child.geometry.dispose()
@@ -530,44 +417,37 @@ export default function Graph3DThreeJS({ dataItems, onNodeClick, loading }: Prop
         })
         nodeObjectsRef.current.clear()
 
-        // Create new nodes with enhanced visuals
+        // Create nodes
         graphData.nodes.forEach(node => {
-            // Create node group for complex geometry
             const nodeGroup = new THREE.Group()
-            
-            // Main image plane
-            const geometry = new THREE.PlaneGeometry(16, 16)
+            const geometry = new THREE.PlaneGeometry(20, 20)
             
             let texture = textureCacheRef.current.get(node.img)
             if (!texture) {
                 texture = textureLoaderRef.current.load(node.img)
                 texture.minFilter = THREE.LinearFilter
                 texture.magFilter = THREE.LinearFilter
-                texture.wrapS = THREE.ClampToEdgeWrapping
-                texture.wrapT = THREE.ClampToEdgeWrapping
                 textureCacheRef.current.set(node.img, texture)
             }
 
-            // Brighter, more visible material
             const material = new THREE.MeshStandardMaterial({
                 map: texture,
                 side: THREE.DoubleSide,
-                emissive: 0x112244, // Brighter emissive color
-                emissiveIntensity: 0.3, // Increased for better visibility
-                metalness: 0.1, // Reduced metalness for better color visibility
-                roughness: 0.2, // Smoother surface for better light reflection
+                emissive: 0x112244,
+                emissiveIntensity: 0.25,
+                metalness: 0.1,
+                roughness: 0.3,
                 transparent: true,
-                opacity: 1.0 // Full opacity for maximum visibility
+                opacity: 1.0
             })
 
             const mesh = new THREE.Mesh(geometry, material)
             
-            // Visible glow ring around node
-            const ringGeometry = new THREE.RingGeometry(18, 20, 16) // Thinner ring, fewer segments
+            const ringGeometry = new THREE.RingGeometry(22, 24, 16)
             const ringMaterial = new THREE.MeshBasicMaterial({
-                color: 0x00aaff, // Brighter, more visible cyan color
+                color: 0x00aaff,
                 transparent: true,
-                opacity: 0.25, // More visible
+                opacity: 0.2,
                 side: THREE.DoubleSide,
                 blending: THREE.AdditiveBlending
             })
@@ -583,11 +463,10 @@ export default function Graph3DThreeJS({ dataItems, onNodeClick, loading }: Prop
         })
     }, [graphData.nodes])
 
-    // Create/update links with animated flow effects
+    // Create links
     useEffect(() => {
         if (!sceneRef.current) return
 
-        // Clear existing links
         lineObjectsRef.current.forEach(line => {
             sceneRef.current!.remove(line)
             line.geometry.dispose()
@@ -597,26 +476,22 @@ export default function Graph3DThreeJS({ dataItems, onNodeClick, loading }: Prop
         })
         lineObjectsRef.current = []
 
-        // Create animated flowing links
         graphData.links.forEach(link => {
             const sourceNode = graphData.nodes.find(n => n.id === (typeof link.source === 'string' ? link.source : link.source.id))
             const targetNode = graphData.nodes.find(n => n.id === (typeof link.target === 'string' ? link.target : link.target.id))
             
             if (!sourceNode || !targetNode) return
 
-            // Create tube geometry for thicker, more visible links
             const curve = new THREE.LineCurve3(
                 new THREE.Vector3(sourceNode.x || 0, sourceNode.y || 0, sourceNode.z || 0),
                 new THREE.Vector3(targetNode.x || 0, targetNode.y || 0, targetNode.z || 0)
             )
             
-            const tubeGeometry = new THREE.TubeGeometry(curve, 8, 0.5, 4, false)
-            
-            // Subtle animated material
+            const tubeGeometry = new THREE.TubeGeometry(curve, 6, 0.8, 4, false)
             const material = new THREE.MeshBasicMaterial({
-                color: new THREE.Color().setHSL(0.5 + link.value * 0.3, 0.6, 0.4), // Less saturated and darker
+                color: new THREE.Color().setHSL(0.5 + link.value * 0.3, 0.7, 0.5),
                 transparent: true,
-                opacity: Math.max(0.1, link.value * 0.4), // Much more subtle opacity
+                opacity: Math.max(0.15, link.value * 0.5),
                 blending: THREE.AdditiveBlending
             })
 
@@ -628,30 +503,192 @@ export default function Graph3DThreeJS({ dataItems, onNodeClick, loading }: Prop
         })
     }, [graphData.links])
 
-    // Enhanced animation loop with time-based effects
+    // First-person controls setup
     useEffect(() => {
-        if (!rendererRef.current || !sceneRef.current || !cameraRef.current) {
-            return
+        if (!mountRef.current) return
+
+        const canvas = mountRef.current
+
+        // Pointer lock for first-person controls
+        const requestPointerLock = () => {
+            canvas.requestPointerLock()
         }
 
-        const animate = () => {
-            // Check if components are still mounted and valid
-            if (!rendererRef.current || !sceneRef.current || !cameraRef.current) {
-                return
+        const onPointerLockChange = () => {
+            const isLocked = document.pointerLockElement === canvas
+            setIsPointerLocked(isLocked)
+            mouseLockedRef.current = isLocked
+        }
+
+        const onMouseMove = (event: MouseEvent) => {
+            if (!mouseLockedRef.current || !cameraRef.current) return
+
+            const sensitivity = 0.002
+            cameraRotationRef.current.y -= event.movementX * sensitivity
+            cameraRotationRef.current.x -= event.movementY * sensitivity
+            
+            // Limit vertical rotation
+            cameraRotationRef.current.x = Math.max(-Math.PI / 2, Math.min(Math.PI / 2, cameraRotationRef.current.x))
+
+            // Apply rotation to camera
+            cameraRef.current.rotation.order = 'YXZ'
+            cameraRef.current.rotation.y = cameraRotationRef.current.y
+            cameraRef.current.rotation.x = cameraRotationRef.current.x
+        }
+
+        const onKeyDown = (event: KeyboardEvent) => {
+            switch (event.code) {
+                case 'KeyW': movementRef.current.forward = true; break
+                case 'KeyS': movementRef.current.backward = true; break
+                case 'KeyA': movementRef.current.left = true; break
+                case 'KeyD': movementRef.current.right = true; break
+                case 'Space': movementRef.current.up = true; event.preventDefault(); break
+                case 'ShiftLeft': movementRef.current.down = true; break
             }
+        }
+
+        const onKeyUp = (event: KeyboardEvent) => {
+            switch (event.code) {
+                case 'KeyW': movementRef.current.forward = false; break
+                case 'KeyS': movementRef.current.backward = false; break
+                case 'KeyA': movementRef.current.left = false; break
+                case 'KeyD': movementRef.current.right = false; break
+                case 'Space': movementRef.current.up = false; break
+                case 'ShiftLeft': movementRef.current.down = false; break
+            }
+        }
+
+        // Mouse interaction for node selection
+        const onMouseClick = (event: MouseEvent) => {
+            if (mouseLockedRef.current || !cameraRef.current) return
+
+            const rect = canvas.getBoundingClientRect()
+            mouseRef.current.x = ((event.clientX - rect.left) / rect.width) * 2 - 1
+            mouseRef.current.y = -((event.clientY - rect.top) / rect.height) * 2 + 1
+
+            raycasterRef.current.setFromCamera(mouseRef.current, cameraRef.current)
+            const intersects = raycasterRef.current.intersectObjects(
+                Array.from(nodeObjectsRef.current.values()).map(group => group.userData.mainMesh)
+            )
+            
+            if (intersects.length > 0) {
+                const nodeGroup = Array.from(nodeObjectsRef.current.values()).find(
+                    group => group.userData.mainMesh === intersects[0].object
+                )
+                if (nodeGroup && !loading) {
+                    setSelectedNode(nodeGroup.userData.node)
+                    onNodeClick?.(nodeGroup.userData.node)
+                }
+            }
+        }
+
+        const onMouseMoveHover = (event: MouseEvent) => {
+            if (mouseLockedRef.current || !cameraRef.current) return
+
+            const rect = canvas.getBoundingClientRect()
+            mouseRef.current.x = ((event.clientX - rect.left) / rect.width) * 2 - 1
+            mouseRef.current.y = -((event.clientY - rect.top) / rect.height) * 2 + 1
+
+            setHoverPos({ x: event.clientX - rect.left, y: event.clientY - rect.top })
+
+            raycasterRef.current.setFromCamera(mouseRef.current, cameraRef.current)
+            const intersects = raycasterRef.current.intersectObjects(
+                Array.from(nodeObjectsRef.current.values()).map(group => group.userData.mainMesh)
+            )
+            
+            nodeObjectsRef.current.forEach(group => group.scale.setScalar(1.0))
+            
+            if (intersects.length > 0) {
+                const nodeGroup = Array.from(nodeObjectsRef.current.values()).find(
+                    group => group.userData.mainMesh === intersects[0].object
+                )
+                
+                if (nodeGroup) {
+                    hoveredNodeRef.current = nodeGroup.userData.node
+                    setHoveredNode(nodeGroup.userData.node)
+                    nodeGroup.scale.setScalar(1.3)
+                    if (outlinePassRef.current) {
+                        outlinePassRef.current.selectedObjects = [intersects[0].object]
+                    }
+                    canvas.style.cursor = 'pointer'
+                } else {
+                    hoveredNodeRef.current = null
+                    setHoveredNode(null)
+                    if (outlinePassRef.current) {
+                        outlinePassRef.current.selectedObjects = []
+                    }
+                    canvas.style.cursor = 'grab'
+                }
+            } else {
+                hoveredNodeRef.current = null
+                setHoveredNode(null)
+                if (outlinePassRef.current) {
+                    outlinePassRef.current.selectedObjects = []
+                }
+                canvas.style.cursor = 'grab'
+            }
+        }
+
+        canvas.addEventListener('click', requestPointerLock)
+        canvas.addEventListener('click', onMouseClick)
+        canvas.addEventListener('mousemove', onMouseMoveHover)
+        document.addEventListener('pointerlockchange', onPointerLockChange)
+        document.addEventListener('mousemove', onMouseMove)
+        document.addEventListener('keydown', onKeyDown)
+        document.addEventListener('keyup', onKeyUp)
+
+        return () => {
+            canvas.removeEventListener('click', requestPointerLock)
+            canvas.removeEventListener('click', onMouseClick)
+            canvas.removeEventListener('mousemove', onMouseMoveHover)
+            document.removeEventListener('pointerlockchange', onPointerLockChange)
+            document.removeEventListener('mousemove', onMouseMove)
+            document.removeEventListener('keydown', onKeyDown)
+            document.removeEventListener('keyup', onKeyUp)
+        }
+    }, [loading, onNodeClick])
+
+    // Animation loop
+    useEffect(() => {
+        if (!rendererRef.current || !sceneRef.current || !cameraRef.current) return
+
+        const animate = () => {
+            if (!rendererRef.current || !sceneRef.current || !cameraRef.current) return
 
             animationIdRef.current = requestAnimationFrame(animate)
-            timeRef.current += 16 // Approximate 60fps delta
+            timeRef.current += 16
 
             // Update particle system
             if (particleSystemRef.current && particleSystemRef.current.material instanceof THREE.ShaderMaterial) {
                 particleSystemRef.current.material.uniforms.time.value = timeRef.current
             }
 
+            // Camera movement
+            if (mouseLockedRef.current) {
+                const camera = cameraRef.current
+                const direction = new THREE.Vector3()
+                const right = new THREE.Vector3()
+                const up = new THREE.Vector3(0, 1, 0)
+                
+                camera.getWorldDirection(direction)
+                right.crossVectors(direction, up)
+                
+                const speed = 15
+                const movement = movementRef.current
+                
+                if (movement.forward) camera.position.add(direction.multiplyScalar(speed))
+                if (movement.backward) camera.position.add(direction.multiplyScalar(-speed))
+                if (movement.left) camera.position.add(right.multiplyScalar(-speed))
+                if (movement.right) camera.position.add(right.multiplyScalar(speed))
+                if (movement.up) camera.position.add(up.multiplyScalar(speed))
+                if (movement.down) camera.position.add(up.multiplyScalar(-speed))
+            }
+
+            // Update physics simulation
             if (simulationRef.current) {
                 simulationRef.current.tick()
 
-                // Update node positions with enhanced animations
+                // Update node positions and animations
                 graphData.nodes.forEach(node => {
                     const obj = nodeObjectsRef.current.get(node.id)
                     if (obj && node.x !== undefined && node.y !== undefined) {
@@ -659,56 +696,39 @@ export default function Graph3DThreeJS({ dataItems, onNodeClick, loading }: Prop
                         obj.position.y = node.y
                         obj.position.z = node.z || 0
 
-                        // Subtle animated rotation for nodes
                         const ring = obj.userData.ring
                         if (ring) {
-                            ring.rotation.z += 0.002 // Slower rotation
-                            // Gentle pulse effect
-                            const pulse = Math.sin(timeRef.current * 0.002) * 0.3 + 0.7
-                            ring.material.opacity = 0.25 * pulse // More visible pulsing
+                            ring.rotation.z += 0.003
+                            const pulse = Math.sin(timeRef.current * 0.002) * 0.4 + 0.6
+                            ring.material.opacity = 0.2 * pulse
                         }
 
-                        // Make nodes face camera
                         if (cameraRef.current) {
                             obj.userData.mainMesh.lookAt(cameraRef.current.position)
                         }
                     }
                 })
 
-                // Update link positions and animations
+                // Update links
                 lineObjectsRef.current.forEach(line => {
                     const { sourceNode, targetNode, value } = line.userData
                     
                     if (sourceNode && targetNode) {
-                        // Update tube geometry
                         const curve = new THREE.LineCurve3(
                             new THREE.Vector3(sourceNode.x || 0, sourceNode.y || 0, sourceNode.z || 0),
                             new THREE.Vector3(targetNode.x || 0, targetNode.y || 0, targetNode.z || 0)
                         )
                         
                         line.geometry.dispose()
-                        line.geometry = new THREE.TubeGeometry(curve, 8, 0.5, 4, false)
+                        line.geometry = new THREE.TubeGeometry(curve, 6, 0.8, 4, false)
 
-                        // Subtle link color and opacity animation
                         if (line.material instanceof THREE.MeshBasicMaterial) {
-                            const hue = 0.5 + value * 0.3 + Math.sin(timeRef.current * 0.0008) * 0.05
-                            line.material.color.setHSL(hue, 0.6, 0.4) // Less saturated
-                            line.material.opacity = Math.max(0.1, value * 0.4 * (0.8 + Math.sin(timeRef.current * 0.001) * 0.1))
+                            const hue = 0.5 + value * 0.3 + Math.sin(timeRef.current * 0.0006) * 0.05
+                            line.material.color.setHSL(hue, 0.7, 0.5)
+                            line.material.opacity = Math.max(0.15, value * 0.5 * (0.8 + Math.sin(timeRef.current * 0.001) * 0.2))
                         }
                     }
                 })
-            }
-
-            // Auto-rotate with smoother motion
-            if (autoRotate && controlsRef.current) {
-                controlsRef.current.autoRotate = true
-                controlsRef.current.autoRotateSpeed = 0.5
-            } else if (controlsRef.current) {
-                controlsRef.current.autoRotate = false
-            }
-
-            if (controlsRef.current) {
-                controlsRef.current.update()
             }
 
             if (composerRef.current) {
@@ -717,154 +737,39 @@ export default function Graph3DThreeJS({ dataItems, onNodeClick, loading }: Prop
         }
 
         animate()
-
         return () => {
             if (animationIdRef.current) {
                 cancelAnimationFrame(animationIdRef.current)
                 animationIdRef.current = null
             }
         }
-    }, [graphData, autoRotate])
+    }, [graphData])
 
-    // Enhanced mouse interaction
-    useEffect(() => {
-        if (!mountRef.current || !cameraRef.current) return
-
-        const handleMouseMove = (event: MouseEvent) => {
-            if (!mountRef.current) return
-            
-            const rect = mountRef.current.getBoundingClientRect()
-            mouseRef.current.x = ((event.clientX - rect.left) / rect.width) * 2 - 1
-            mouseRef.current.y = -((event.clientY - rect.top) / rect.height) * 2 + 1
-
-            // Update hover position for tooltip
-            setHoverPos({ x: event.clientX - rect.left, y: event.clientY - rect.top })
-
-            // Raycast for hover with enhanced feedback
-            raycasterRef.current.setFromCamera(mouseRef.current, cameraRef.current!)
-            const intersects = raycasterRef.current.intersectObjects(
-                Array.from(nodeObjectsRef.current.values()).map(group => group.userData.mainMesh)
-            )
-            
-            if (intersects.length > 0) {
-                const hoveredObject = intersects[0].object
-                const nodeGroup = Array.from(nodeObjectsRef.current.values()).find(
-                    group => group.userData.mainMesh === hoveredObject
-                )
-                
-                if (nodeGroup) {
-                    const node = nodeGroup.userData.node
-                    hoveredNodeRef.current = node
-                    setHoveredNode(node)
-
-                    // Enhanced hover effects
-                    if (outlinePassRef.current) {
-                        outlinePassRef.current.selectedObjects = [hoveredObject]
-                    }
-                    
-                    // Scale up hovered node more noticeably
-                    nodeGroup.scale.setScalar(1.4)
-                    
-                    mountRef.current.style.cursor = 'pointer'
-                } else {
-                    // Reset scale for all nodes
-                    nodeObjectsRef.current.forEach(group => {
-                        group.scale.setScalar(1.0)
-                    })
-                }
-            } else {
-                // Reset all hover effects
-                nodeObjectsRef.current.forEach(group => {
-                    group.scale.setScalar(1.0)
-                })
-                
-                hoveredNodeRef.current = null
-                setHoveredNode(null)
-                if (outlinePassRef.current) {
-                    outlinePassRef.current.selectedObjects = []
-                }
-                mountRef.current.style.cursor = 'grab'
-            }
-        }
-
-        const handleClick = (event: MouseEvent) => {
-            if (hoveredNodeRef.current && !loading) {
-                setSelectedNode(hoveredNodeRef.current)
-                onNodeClick?.(hoveredNodeRef.current)
-            }
-        }
-
-        // Keyboard navigation
-        const handleKeyDown = (event: KeyboardEvent) => {
-            if (!controlsRef.current || !cameraRef.current) return
-            
-            const speed = 50
-            const camera = cameraRef.current
-            const controls = controlsRef.current
-            
-            switch (event.key) {
-                case 'w':
-                case 'W':
-                    camera.position.add(camera.getWorldDirection(new THREE.Vector3()).multiplyScalar(speed))
-                    controls.target.add(camera.getWorldDirection(new THREE.Vector3()).multiplyScalar(speed))
-                    break
-                case 's':
-                case 'S':
-                    camera.position.add(camera.getWorldDirection(new THREE.Vector3()).multiplyScalar(-speed))
-                    controls.target.add(camera.getWorldDirection(new THREE.Vector3()).multiplyScalar(-speed))
-                    break
-                case 'a':
-                case 'A':
-                    camera.position.add(new THREE.Vector3().crossVectors(camera.up, camera.getWorldDirection(new THREE.Vector3())).multiplyScalar(speed))
-                    controls.target.add(new THREE.Vector3().crossVectors(camera.up, camera.getWorldDirection(new THREE.Vector3())).multiplyScalar(speed))
-                    break
-                case 'd':
-                case 'D':
-                    camera.position.add(new THREE.Vector3().crossVectors(camera.up, camera.getWorldDirection(new THREE.Vector3())).multiplyScalar(-speed))
-                    controls.target.add(new THREE.Vector3().crossVectors(camera.up, camera.getWorldDirection(new THREE.Vector3())).multiplyScalar(-speed))
-                    break
-            }
-        }
-
-        mountRef.current.addEventListener('mousemove', handleMouseMove)
-        mountRef.current.addEventListener('click', handleClick)
-        window.addEventListener('keydown', handleKeyDown)
-
-        return () => {
-            mountRef.current?.removeEventListener('mousemove', handleMouseMove)
-            mountRef.current?.removeEventListener('click', handleClick)
-            window.removeEventListener('keydown', handleKeyDown)
-        }
-    }, [loading, onNodeClick])
-
+    // Helper functions
     const resetCamera = useCallback(() => {
-        if (cameraRef.current && controlsRef.current) {
-            cameraRef.current.position.set(0, 0, 500)
-            controlsRef.current.target.set(0, 0, 0)
-            controlsRef.current.update()
+        if (cameraRef.current) {
+            cameraRef.current.position.set(0, 0, 800)
+            cameraRotationRef.current = { x: 0, y: 0 }
+            cameraRef.current.rotation.set(0, 0, 0)
         }
     }, [])
 
     const focusNode = useCallback((node: Node) => {
-        if (cameraRef.current && controlsRef.current && node.x !== undefined && node.y !== undefined) {
+        if (cameraRef.current && node.x !== undefined && node.y !== undefined) {
             const targetPosition = new THREE.Vector3(node.x, node.y, node.z || 0)
-            const cameraOffset = new THREE.Vector3(80, 80, 120)
-            const newCameraPosition = targetPosition.clone().add(cameraOffset)
+            const offset = new THREE.Vector3(100, 100, 150)
+            const newPosition = targetPosition.clone().add(offset)
             
-            // Smooth camera transition
             const startPosition = cameraRef.current.position.clone()
-            const startTarget = controlsRef.current.target.clone()
-            const duration = 1500
+            const duration = 2000
             const startTime = Date.now()
 
             const animateCamera = () => {
                 const elapsed = Date.now() - startTime
                 const progress = Math.min(elapsed / duration, 1)
-                const eased = 1 - Math.pow(1 - progress, 4) // ease-out quartic
+                const eased = 1 - Math.pow(1 - progress, 3)
 
-                cameraRef.current!.position.lerpVectors(startPosition, newCameraPosition, eased)
-                controlsRef.current!.target.lerpVectors(startTarget, targetPosition, eased)
-                controlsRef.current!.update()
+                cameraRef.current!.position.lerpVectors(startPosition, newPosition, eased)
 
                 if (progress < 1) {
                     requestAnimationFrame(animateCamera)
@@ -877,31 +782,26 @@ export default function Graph3DThreeJS({ dataItems, onNodeClick, loading }: Prop
     const spreadOutNodes = useCallback(() => {
         if (!simulationRef.current) return
 
-        // Forcefully redistribute nodes to prevent clustering
         graphData.nodes.forEach((node, index) => {
-            // Create spherical distribution
             const phi = Math.acos(-1 + (2 * index) / graphData.nodes.length)
             const theta = Math.sqrt(graphData.nodes.length * Math.PI) * phi
-            const radius = 200 + Math.random() * 300
+            const radius = 300 + Math.random() * 400
 
-            // Apply some randomness to make it more natural
-            const randomFactor = 0.3
+            const randomFactor = 0.4
             const newX = radius * Math.cos(theta) * Math.sin(phi) + (Math.random() - 0.5) * radius * randomFactor
             const newY = radius * Math.sin(theta) * Math.sin(phi) + (Math.random() - 0.5) * radius * randomFactor
             const newZ = radius * Math.cos(phi) + (Math.random() - 0.5) * radius * randomFactor
 
-            // Gradually move nodes to new positions
             const currentX = node.x || 0
             const currentY = node.y || 0
             const currentZ = node.z || 0
 
-            node.vx = (node.vx || 0) + (newX - currentX) * 0.1
-            node.vy = (node.vy || 0) + (newY - currentY) * 0.1
-            node.vz = (node.vz || 0) + (newZ - currentZ) * 0.1
+            node.vx = (node.vx || 0) + (newX - currentX) * 0.12
+            node.vy = (node.vy || 0) + (newY - currentY) * 0.12
+            node.vz = (node.vz || 0) + (newZ - currentZ) * 0.12
         })
 
-        // Restart the simulation with more energy
-        simulationRef.current.alpha(0.8).restart()
+        simulationRef.current.alpha(0.9).restart()
     }, [graphData.nodes])
 
     return (
@@ -911,14 +811,29 @@ export default function Graph3DThreeJS({ dataItems, onNodeClick, loading }: Prop
             {/* Navigation Help */}
             <div className="navigation-help">
                 <div className="help-item">
-                    <span>🖱️ Mouse:</span> Orbit & Zoom
+                    <span>🖱️ Click:</span> Enter First-Person
                 </div>
-                <div className="help-item">
-                    <span>⌨️ WASD:</span> Fly Navigation
-                </div>
-                <div className="help-item">
-                    <span>🎯 Click:</span> Select Node
-                </div>
+                {isPointerLocked && (
+                    <>
+                        <div className="help-item">
+                            <span>🖱️ Mouse:</span> Look Around
+                        </div>
+                        <div className="help-item">
+                            <span>⌨️ WASD:</span> Move
+                        </div>
+                        <div className="help-item">
+                            <span>⌨️ Space/Shift:</span> Up/Down
+                        </div>
+                        <div className="help-item">
+                            <span>⌨️ ESC:</span> Exit First-Person
+                        </div>
+                    </>
+                )}
+                {!isPointerLocked && (
+                    <div className="help-item">
+                        <span>🎯 Hover:</span> Preview Node
+                    </div>
+                )}
             </div>
 
             <div className="graph3d-controls">
@@ -954,18 +869,16 @@ export default function Graph3DThreeJS({ dataItems, onNodeClick, loading }: Prop
                 </div>
 
                 <div className="graph3d-actions">
-                    <button className="btn-3d" onClick={resetCamera} title="Reset camera view">
+                    <button className="btn-3d" onClick={resetCamera} title="Reset camera position">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                            <path d="M1 1l6 6m0 0V3m0 4H3" />
-                            <path d="M3 11V9a6 6 0 0 1 12 0v2M21 21l-6-6m0 0v4m0-4h4" />
-                            <path d="M21 13v2a6 6 0 0 1-12 0v-2" />
+                            <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
                         </svg>
-                        Reset
+                        Home
                     </button>
                     <button
                         className="btn-3d"
                         onClick={spreadOutNodes}
-                        title="Spread out clustered nodes"
+                        title="Redistribute nodes"
                     >
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                             <path d="M8 3v3a2 2 0 0 1-2 2H3m18 0h-3a2 2 0 0 1-2-2V3m0 18v-3a2 2 0 0 1 2-2h3M3 16h3a2 2 0 0 1 2 2v3" />
@@ -973,23 +886,9 @@ export default function Graph3DThreeJS({ dataItems, onNodeClick, loading }: Prop
                         Spread
                     </button>
                     <button
-                        className={`btn-3d ${autoRotate ? 'active' : ''}`}
-                        onClick={() => setAutoRotate(!autoRotate)}
-                        title={autoRotate ? "Stop rotation" : "Start rotation"}
-                    >
-                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                            {autoRotate ? (
-                                <rect x="6" y="6" width="12" height="12" rx="1" />
-                            ) : (
-                                <path d="M23 12a11 11 0 1 1-22 0 11 11 0 0 1 22 0zm-5 0a6 6 0 1 1-12 0 6 6 0 0 1 12 0z" />
-                            )}
-                        </svg>
-                        {autoRotate ? 'Stop' : 'Rotate'}
-                    </button>
-                    <button
                         className={`btn-3d ${showLabels ? 'active' : ''}`}
                         onClick={() => setShowLabels(!showLabels)}
-                        title={showLabels ? "Hide labels" : "Show labels"}
+                        title="Toggle node labels"
                     >
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                             <path d="M7 7h10M7 12h10M7 17h10" />
@@ -1007,13 +906,13 @@ export default function Graph3DThreeJS({ dataItems, onNodeClick, loading }: Prop
                             className="btn-3d" 
                             onClick={() => focusNode(selectedNode)}
                         >
-                            Focus
+                            Fly To
                         </button>
                     </div>
                 )}
             </div>
 
-            {hoveredNode && (
+            {hoveredNode && !isPointerLocked && (
                 <div
                     className="node-tooltip-3d"
                     style={{
@@ -1034,6 +933,12 @@ export default function Graph3DThreeJS({ dataItems, onNodeClick, loading }: Prop
                             <p className="tooltip-hint">Click to search similar</p>
                         )}
                     </div>
+                </div>
+            )}
+
+            {isPointerLocked && (
+                <div className="crosshair">
+                    <div className="crosshair-dot"></div>
                 </div>
             )}
         </div>
