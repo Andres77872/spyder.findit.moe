@@ -83,7 +83,6 @@ export default function Graph3DThreeJS({ dataItems, onNodeClick, loading }: Prop
     const cameraRotationRef = useRef({ x: 0, y: 0 })
     const movementRef = useRef({ forward: false, backward: false, left: false, right: false, up: false, down: false })
     const mouseLockedRef = useRef(false)
-    const lastMouseRef = useRef({ x: 0, y: 0 })
 
     const [threshold, setThreshold] = useState(() => loadThresholdFromStorage())
     const [hoveredNode, setHoveredNode] = useState<Node | null>(null)

@@ -1,30 +1,8 @@
-# Graph Visualization Comparison
+# Graph Visualization Implementation
 
-This project now includes two different 3D graph visualization implementations for displaying image search results based on embedding similarity.
+This project uses a custom 3D graph visualization implementation for displaying image search results based on embedding similarity.
 
-## 1. React Force Graph 3D (Original)
-
-**Library:** `react-force-graph-3d`  
-**File:** `src/ForceGraph3DTemplate.tsx`
-
-### Features:
-- Pre-built force-directed graph with automatic physics simulation
-- Simple API with less manual control
-- Good performance out of the box
-- Built-in camera controls and interactions
-
-### Pros:
-- Quick to implement
-- Handles force simulation automatically
-- Well-documented API
-- Stable and battle-tested
-
-### Cons:
-- Less customization options
-- Limited control over rendering pipeline
-- Harder to add custom visual effects
-
-## 2. Three.js Implementation (New)
+## Three.js Implementation
 
 **Library:** `three.js` + `d3-force`  
 **File:** `src/Graph3DThreeJS.tsx`
@@ -37,41 +15,26 @@ This project now includes two different 3D graph visualization implementations f
 - Custom lighting and materials
 - Smooth camera animations
 - Node selection with visual feedback
+- First-person navigation controls
+- Particle background effects
 
-### Pros:
-- Complete control over visuals
-- Better performance optimization possibilities
-- Modern, polished appearance
-- Custom post-processing effects
-- More engaging user experience
-
-### Cons:
-- More complex implementation
-- Requires manual physics setup
-- More code to maintain
-
-## Visual Differences
-
-### Three.js Implementation Enhancements:
+### Key Visual Features:
 1. **Bloom Effect**: Adds a subtle glow to nodes and UI elements
 2. **Outline Effect**: Highlights hovered nodes with a cyan glow
-3. **Better Lighting**: Multiple light sources for depth
+3. **Advanced Lighting**: Multiple colored light sources for depth and atmosphere
 4. **Fog Effect**: Adds depth perception with distance fog
 5. **Smooth Animations**: Camera transitions and node focusing
 6. **Modern UI**: Cyberpunk-inspired design with better visual feedback
+7. **Particle System**: Animated starfield background
+8. **First-Person Controls**: WASD movement and mouse look navigation
 
-## Usage
-
-Toggle between implementations using the buttons in the top-right corner:
-- **Force Graph 3D**: Uses the react-force-graph-3d library
-- **Three.js**: Uses the custom Three.js implementation
-
-Both implementations share:
-- The same similarity threshold control
+### Interactive Features:
+- Similarity threshold control with persistent storage
 - Node hover tooltips showing image previews
 - Click-to-search functionality
-- Auto-rotation feature
+- First-person navigation mode (click to lock mouse cursor)
 - Camera reset capability
+- Visual node selection feedback
 
 ## Performance Considerations
 
