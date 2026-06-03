@@ -1,4 +1,4 @@
-import { useRef, useCallback, useMemo, useEffect } from 'react'
+import { useRef, useCallback, useMemo, useEffect, useState } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import type { ResultItem, SortBy, GraphLink } from '../types'
 import './ResultList.css'
@@ -7,6 +7,7 @@ interface ResultListProps {
   items: ResultItem[]
   links: GraphLink[]      // Graph links for avg similarity
   selectedId: string | null
+  preservedIds?: Set<string>
   threshold: number
   sortBy: SortBy
   onSelect: (id: string) => void
@@ -17,12 +18,15 @@ export default function ResultList({
   items,
   links,
   selectedId,
+  preservedIds = new Set<string>(),
   threshold,
   sortBy,
   onSelect,
   onSortChange,
 }: ResultListProps) {
   const parentRef = useRef<HTMLDivElement>(null)
+  const rowRefs = useRef(new Map<string, HTMLDivElement>())
+  const pendingFocusIndex = useRef<number | null>(null)
   
   // Compute average similarity for each item (result-to-result)
   const avgSimilarityMap = useMemo(() => {
@@ -74,6 +78,10 @@ export default function ResultList({
         return sorted
     }
   }, [items, sortBy, avgSimilarityMap])
+  const selectedIndex = selectedId
+    ? sortedItems.findIndex(item => item.id === selectedId)
+    : -1
+  const [focusedIndex, setFocusedIndex] = useState(() => Math.max(selectedIndex, 0))
   
   // Virtualizer for scroll performance
   const virtualizer = useVirtualizer({
@@ -82,41 +90,104 @@ export default function ResultList({
     estimateSize: () => 72, // Estimated row height
     overscan: 5, // Render 5 extra items outside viewport
   })
+
+  const virtualItems = virtualizer.getVirtualItems()
+
+  useEffect(() => {
+    if (sortedItems.length === 0) {
+      setFocusedIndex(0)
+      return
+    }
+
+    setFocusedIndex(currentIndex => Math.min(currentIndex, sortedItems.length - 1))
+  }, [sortedItems.length])
   
   // Scroll selected item into view
   useEffect(() => {
     if (selectedId && parentRef.current) {
-      const selectedIndex = sortedItems.findIndex(item => item.id === selectedId)
       if (selectedIndex >= 0) {
         virtualizer.scrollToIndex(selectedIndex, { align: 'center' })
       }
     }
-  }, [selectedId, sortedItems, virtualizer])
+  }, [selectedId, selectedIndex, virtualizer])
+
+  useEffect(() => {
+    if (pendingFocusIndex.current !== focusedIndex) {
+      return
+    }
+
+    const focusedItem = sortedItems[focusedIndex]
+    if (!focusedItem || document.activeElement === rowRefs.current.get(focusedItem.id)) {
+      pendingFocusIndex.current = null
+      return
+    }
+
+    const focusedElement = rowRefs.current.get(focusedItem.id)
+    focusedElement?.focus()
+
+    if (focusedElement) {
+      pendingFocusIndex.current = null
+    }
+  }, [focusedIndex, sortedItems, virtualItems])
   
   const handleItemClick = useCallback((id: string) => {
     onSelect(id)
   }, [onSelect])
+
+  const focusItemAtIndex = useCallback((index: number) => {
+    if (sortedItems.length === 0) {
+      return
+    }
+
+    const nextIndex = Math.max(0, Math.min(index, sortedItems.length - 1))
+    const nextItem = sortedItems[nextIndex]
+
+    pendingFocusIndex.current = nextIndex
+    setFocusedIndex(nextIndex)
+    virtualizer.scrollToIndex(nextIndex, { align: 'auto' })
+    const nextElement = rowRefs.current.get(nextItem.id)
+    nextElement?.focus()
+
+    if (nextElement) {
+      pendingFocusIndex.current = null
+    }
+
+    requestAnimationFrame(() => {
+      const nextFrameElement = rowRefs.current.get(nextItem.id)
+      nextFrameElement?.focus()
+
+      if (nextFrameElement) {
+        pendingFocusIndex.current = null
+      }
+    })
+  }, [sortedItems, virtualizer])
+
+  const setRowRef = useCallback((itemId: string, element: HTMLDivElement | null) => {
+    if (element) {
+      rowRefs.current.set(itemId, element)
+      virtualizer.measureElement(element)
+      return
+    }
+
+    rowRefs.current.delete(itemId)
+  }, [virtualizer])
   
   const handleKeyDown = useCallback((e: React.KeyboardEvent, index: number, id: string) => {
     switch (e.key) {
       case 'ArrowUp':
         e.preventDefault()
-        if (index > 0) {
-          // Focus previous item - handled by browser via tabindex roving pattern
-        }
+        focusItemAtIndex(index - 1)
         break
       case 'ArrowDown':
         e.preventDefault()
-        if (index < sortedItems.length - 1) {
-          // Focus next item - handled by browser via tabindex roving pattern
-        }
+        focusItemAtIndex(index + 1)
         break
       case 'Enter':
         e.preventDefault()
         onSelect(id)
         break
     }
-  }, [sortedItems.length, onSelect])
+  }, [focusItemAtIndex, onSelect])
   
   return (
     <div className="result-list-container">
@@ -162,16 +233,18 @@ export default function ResultList({
             position: 'relative',
           }}
         >
-          {virtualizer.getVirtualItems().map((virtualItem) => {
+          {virtualItems.map((virtualItem) => {
             const item = sortedItems[virtualItem.index]
             const isSelected = item.id === selectedId
+            const isPreserved = preservedIds.has(item.id)
             const avgSim = avgSimilarityMap.get(item.id) || 0
+            const preservedText = 'Shown because selected'
             
             return (
               <div
                 key={item.id}
                 data-index={virtualItem.index}
-                ref={virtualizer.measureElement}
+                ref={(element) => setRowRef(item.id, element)}
                 style={{
                   position: 'absolute',
                   top: 0,
@@ -182,7 +255,8 @@ export default function ResultList({
                 className={`result-item ${isSelected ? 'selected' : ''}`}
                 role="listitem"
                 aria-selected={isSelected}
-                tabIndex={isSelected ? 0 : -1}
+                aria-label={`${item.query}. Query similarity ${item.querySimilarity.toFixed(2)}. Average similarity ${avgSim.toFixed(2)}.${isPreserved ? ` ${preservedText} despite current threshold.` : ''}`}
+                tabIndex={focusedIndex === virtualItem.index ? 0 : -1}
                 onClick={() => handleItemClick(item.id)}
                 onKeyDown={(e) => handleKeyDown(e, virtualItem.index, item.id)}
               >
@@ -196,6 +270,14 @@ export default function ResultList({
                 </div>
                 <div className="result-item-content">
                   <p className="result-item-query">{item.query}</p>
+                  {isPreserved && (
+                    <span
+                      className="preserved-threshold-indicator"
+                      aria-label="Shown because selected despite current threshold"
+                    >
+                      ⊙ {preservedText}
+                    </span>
+                  )}
                   <div className="result-item-scores">
                     <span className="score query-score">
                       <span className="score-label">Query:</span>

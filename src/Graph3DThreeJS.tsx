@@ -8,18 +8,18 @@ import { OutlinePass } from 'three/examples/jsm/postprocessing/OutlinePass.js'
 import * as d3 from 'd3-force'
 import type { ResultItem, GraphNode, GraphLink } from './types'
 import {
-  cosineSimilarity,
   getNodeSizeTier,
-  getNodeSize,
-  computeMaxEdgeSimilarity,
 } from './types'
+import { computePairwiseLinks, filterLinksByThreshold, filterNodesByThreshold } from './utils/graphData'
 import './Graph3DThreeJS.css'
 
 interface Props {
   dataItems: ResultItem[]
   selectedNodeId: string | null
+  preservedIds?: Set<string>
   threshold: number
   loading?: boolean
+  statusText?: string
   onNodeSelect: (id: string) => void
   onNodeClick?: (node: ResultItem) => void
 }
@@ -38,17 +38,57 @@ function createGraphNode(item: ResultItem, index: number, total: number): GraphN
   }
 }
 
-// Color for generation markers
+// Local WebGL visual equivalents for the semantic dark-slate CSS token families.
+// Keep this as visual constants only; do not read CSS variables at runtime or refactor scene behavior.
+const GRAPH_SCENE_VISUALS = {
+  background: 0x0f172a, // --surface-base
+  fogDensity: 0.00016,
+  generationOriginal: 0xfbbf24, // --indicator-generation-original-text / warning family
+  generationExpanded: 0x71717a, // --indicator-generation-expanded-text / --text-subtle
+  preservedRing: 0x38bdf8, // --indicator-preserved-border hue, stronger for WebGL legibility
+  outlineVisible: 0xbae6fd, // --focus-ring family, restrained instead of pure white
+  outlineHidden: 0x334155, // --palette-slate-700
+  coolLight: 0x93c5fd, // restrained cool light for depth, not neon
+  softLight: 0xe0f2fe, // soft sky-white for scene lighting, avoids harsh pure white
+} as const
+
+const GRAPH_THUMBNAIL_VISUALS = {
+  minSize: 24,
+  mediumSize: 30,
+  largeSize: 36,
+  renderOrder: 20,
+  ringRenderOrder: 30,
+} as const
+
+const GRAPH_EDGE_VISUALS = {
+  strongOpacity: 0.38,
+  mediumOpacity: 0.16,
+  weakOpacity: 0.045,
+  strongRadius: 1.1,
+  mediumRadius: 0.55,
+  weakRadius: 0.2,
+} as const
+
 const GENERATION_COLORS = {
-  original: 0xfbbf24, // Gold for generation 0
-  expanded: 0x71717a, // Gray for generation > 0
+  original: GRAPH_SCENE_VISUALS.generationOriginal,
+  expanded: GRAPH_SCENE_VISUALS.generationExpanded,
+} as const
+
+function getThumbnailSize(sizeTier: ReturnType<typeof getNodeSizeTier>): number {
+  switch (sizeTier) {
+    case 'large': return GRAPH_THUMBNAIL_VISUALS.largeSize
+    case 'medium': return GRAPH_THUMBNAIL_VISUALS.mediumSize
+    case 'small': return GRAPH_THUMBNAIL_VISUALS.minSize
+  }
 }
 
 export default function Graph3DThreeJS({
   dataItems,
   selectedNodeId,
+  preservedIds = new Set<string>(),
   threshold,
   loading,
+  statusText,
   onNodeSelect,
   onNodeClick,
 }: Props) {
@@ -65,6 +105,7 @@ export default function Graph3DThreeJS({
   const textureLoaderRef = useRef(new THREE.TextureLoader())
   const textureCacheRef = useRef<Map<string, THREE.Texture>>(new Map())
   const animationIdRef = useRef<number | null>(null)
+  const cameraAnimationIdRef = useRef<number | null>(null)
   const raycasterRef = useRef(new THREE.Raycaster())
   const mouseRef = useRef(new THREE.Vector2())
   const hoveredNodeRef = useRef<GraphNode | null>(null)
@@ -74,6 +115,14 @@ export default function Graph3DThreeJS({
   const [hoverPos, setHoverPos] = useState({ x: 0, y: 0 })
   const [showControls, setShowControls] = useState(true)
   const [zoomLevel, setZoomLevel] = useState(100)
+  const [graphInitialized, setGraphInitialized] = useState(false)
+
+  const cancelCameraAnimation = useCallback(() => {
+    if (cameraAnimationIdRef.current !== null) {
+      cancelAnimationFrame(cameraAnimationIdRef.current)
+      cameraAnimationIdRef.current = null
+    }
+  }, [])
 
   // Create graph nodes from data items
   const nodes = useMemo<GraphNode[]>(() => {
@@ -82,18 +131,7 @@ export default function Graph3DThreeJS({
 
   // Compute all pairwise similarities (links)
   const allLinks = useMemo<GraphLink[]>(() => {
-    const links: GraphLink[] = []
-    for (let i = 0; i < nodes.length; i++) {
-      for (let j = i + 1; j < nodes.length; j++) {
-        const similarity = cosineSimilarity(nodes[i].vector, nodes[j].vector)
-        links.push({
-          source: nodes[i].id,
-          target: nodes[j].id,
-          value: similarity,
-        })
-      }
-    }
-    return links
+    return computePairwiseLinks(nodes)
   }, [nodes])
 
   // Filter nodes based on threshold (NEW: threshold prunes nodes AND edges)
@@ -101,34 +139,18 @@ export default function Graph3DThreeJS({
   // Note: We use >= threshold (inclusive) to match App-level semantics
   // Selected node is always preserved per spec.md:249-255
   const filteredNodes = useMemo<GraphNode[]>(() => {
-    // Filter links first by threshold (edges with similarity >= threshold)
-    const thresholdedLinks = allLinks.filter(link => link.value >= threshold)
-    
-    // Compute max edge similarity for each node
-    const nodeMaxSimilarity = new Map<string, number>()
-    for (const node of nodes) {
-      const maxSim = computeMaxEdgeSimilarity(node.id, thresholdedLinks)
-      nodeMaxSimilarity.set(node.id, maxSim)
-    }
-    
-    // Filter nodes: keep if max-edge similarity >= threshold OR is selected
-    return nodes.filter(node => {
-      const maxSim = nodeMaxSimilarity.get(node.id) || 0
-      // Always preserve selected node (spec.md:249-255)
-      if (node.id === selectedNodeId) return true
-      return maxSim >= threshold
-    })
-  }, [nodes, allLinks, threshold, selectedNodeId])
+    return filterNodesByThreshold(nodes, threshold, selectedNodeId) as GraphNode[]
+  }, [nodes, threshold, selectedNodeId])
 
   // Filter links to only connect filtered nodes
   // Use >= threshold (inclusive) to match node filtering semantics
   const filteredLinks = useMemo<GraphLink[]>(() => {
     const nodeIds = new Set(filteredNodes.map(n => n.id))
-    return allLinks
+    return filterLinksByThreshold(allLinks, threshold)
       .filter(link => {
         const sourceId = typeof link.source === 'string' ? link.source : link.source.id
         const targetId = typeof link.target === 'string' ? link.target : link.target.id
-        return nodeIds.has(sourceId) && nodeIds.has(targetId) && link.value >= threshold
+        return nodeIds.has(sourceId) && nodeIds.has(targetId)
       })
   }, [allLinks, filteredNodes, threshold])
 
@@ -182,13 +204,14 @@ export default function Graph3DThreeJS({
           vec2 coord = gl_PointCoord - vec2(0.5);
           float distance = length(coord);
           float alpha = 1.0 - smoothstep(0.0, 0.5, distance);
-          gl_FragColor = vec4(vColor, alpha * 0.35);
+          gl_FragColor = vec4(vColor, alpha * 0.28);
         }
       `,
       transparent: true,
       vertexColors: true,
       blending: THREE.NormalBlending,
       depthTest: false,
+      depthWrite: false,
     })
 
     const particles = new THREE.Points(geometry, material)
@@ -203,8 +226,8 @@ export default function Graph3DThreeJS({
     const canvas = mountRef.current
 
     const scene = new THREE.Scene()
-    scene.background = new THREE.Color(0x0a0a0f)
-    scene.fog = new THREE.FogExp2(0x0a0a0f, 0.0001)
+    scene.background = new THREE.Color(GRAPH_SCENE_VISUALS.background)
+    scene.fog = new THREE.FogExp2(GRAPH_SCENE_VISUALS.background, GRAPH_SCENE_VISUALS.fogDensity)
     sceneRef.current = scene
 
     const camera = new THREE.PerspectiveCamera(
@@ -227,11 +250,12 @@ export default function Graph3DThreeJS({
     renderer.toneMappingExposure = 1.2
     canvas.appendChild(renderer.domElement)
     rendererRef.current = renderer
+    setGraphInitialized(true)
 
     // Orbit controls only (FPS navigation removed)
     const controls = new OrbitControls(camera, renderer.domElement)
-    controls.enableDamping = true
-    controls.dampingFactor = 0.05
+    controls.enableDamping = false
+    controls.dampingFactor = 0
     controls.rotateSpeed = 0.8
     controls.zoomSpeed = 1.2
     controls.panSpeed = 0.8
@@ -243,6 +267,13 @@ export default function Graph3DThreeJS({
       MIDDLE: THREE.MOUSE.DOLLY,
       RIGHT: THREE.MOUSE.PAN,
     }
+    const handleControlsEnd = () => {
+      canvas.style.cursor = 'grab'
+      const distance = camera.position.distanceTo(controls.target)
+      setZoomLevel(Math.round(Math.max(10, Math.min(200, (800 / distance) * 100))))
+    }
+    controls.addEventListener('start', cancelCameraAnimation)
+    controls.addEventListener('end', handleControlsEnd)
     orbitControlsRef.current = controls
 
     createParticleBackground(scene)
@@ -252,7 +283,7 @@ export default function Graph3DThreeJS({
 
     const bloomPass = new UnrealBloomPass(
       new THREE.Vector2(window.innerWidth, window.innerHeight),
-      0.2, 0.4, 0.85
+      0.18, 0.35, 0.88
     )
     composer.addPass(bloomPass)
 
@@ -263,19 +294,19 @@ export default function Graph3DThreeJS({
     outlinePass.edgeStrength = 3
     outlinePass.edgeGlow = 0.7
     outlinePass.edgeThickness = 1.5
-    outlinePass.visibleEdgeColor.set(0xffffff)
-    outlinePass.hiddenEdgeColor.set(0x444444)
+    outlinePass.visibleEdgeColor.set(GRAPH_SCENE_VISUALS.outlineVisible)
+    outlinePass.hiddenEdgeColor.set(GRAPH_SCENE_VISUALS.outlineHidden)
     composer.addPass(outlinePass)
     outlinePassRef.current = outlinePass
     composerRef.current = composer
 
-    const ambientLight = new THREE.AmbientLight(0xffffff, 0.5)
+    const ambientLight = new THREE.AmbientLight(GRAPH_SCENE_VISUALS.softLight, 0.5)
     scene.add(ambientLight)
 
     const lights = [
-      { color: 0xffffff, position: [400, 400, 400], intensity: 0.7 },
-      { color: 0x8888ff, position: [-400, -400, -400], intensity: 0.3 },
-      { color: 0xffffff, position: [400, -400, 200], intensity: 0.4 },
+      { color: GRAPH_SCENE_VISUALS.softLight, position: [400, 400, 400], intensity: 0.7 },
+      { color: GRAPH_SCENE_VISUALS.coolLight, position: [-400, -400, -400], intensity: 0.3 },
+      { color: GRAPH_SCENE_VISUALS.softLight, position: [400, -400, 200], intensity: 0.4 },
     ]
 
     lights.forEach(({ color, position, intensity }) => {
@@ -284,7 +315,7 @@ export default function Graph3DThreeJS({
       scene.add(light)
     })
 
-    const directionalLight = new THREE.DirectionalLight(0xffffff, 0.5)
+    const directionalLight = new THREE.DirectionalLight(GRAPH_SCENE_VISUALS.softLight, 0.5)
     directionalLight.position.set(300, 300, 200)
     scene.add(directionalLight)
 
@@ -307,6 +338,9 @@ export default function Graph3DThreeJS({
         cancelAnimationFrame(animationIdRef.current)
         animationIdRef.current = null
       }
+      cancelCameraAnimation()
+      controls.removeEventListener('start', cancelCameraAnimation)
+      controls.removeEventListener('end', handleControlsEnd)
       controls.dispose()
       if (renderer && canvas && renderer.domElement.parentNode === canvas) {
         canvas.removeChild(renderer.domElement)
@@ -320,7 +354,7 @@ export default function Graph3DThreeJS({
       orbitControlsRef.current = null
       particleSystemRef.current = null
     }
-  }, [createParticleBackground])
+  }, [cancelCameraAnimation, createParticleBackground])
 
   // Run force simulation
   useEffect(() => {
@@ -374,33 +408,35 @@ export default function Graph3DThreeJS({
       
       // Node sizing based on query similarity (NEW feature)
       const sizeTier = getNodeSizeTier(node.querySimilarity)
-      const nodeSize = getNodeSize(sizeTier)
-      const geometry = new THREE.PlaneGeometry(nodeSize, nodeSize)
+      const thumbnailSize = getThumbnailSize(sizeTier)
+      const geometry = new THREE.PlaneGeometry(thumbnailSize, thumbnailSize)
 
       let texture = textureCacheRef.current.get(node.img)
       if (!texture) {
         texture = textureLoaderRef.current.load(node.img)
+        texture.colorSpace = THREE.SRGBColorSpace
         texture.minFilter = THREE.LinearFilter
         texture.magFilter = THREE.LinearFilter
         textureCacheRef.current.set(node.img, texture)
       }
 
-      const material = new THREE.MeshStandardMaterial({
+      const material = new THREE.MeshBasicMaterial({
         map: texture,
         side: THREE.DoubleSide,
-        emissive: 0x111122,
-        emissiveIntensity: 0.15,
-        metalness: 0.1,
-        roughness: 0.4,
+        color: 0xffffff,
+        fog: false,
         transparent: true,
+        depthWrite: false,
         opacity: 1.0,
       })
+      material.toneMapped = false
 
       const mesh = new THREE.Mesh(geometry, material)
+      mesh.renderOrder = GRAPH_THUMBNAIL_VISUALS.renderOrder
 
       // Ring geometry for generation marker (NEW feature)
       // Generation 0: gold ring, Generation > 0: gray ring
-      const ringSize = nodeSize + 4
+      const ringSize = thumbnailSize + 3
       const ringGeometry = new THREE.RingGeometry(ringSize, ringSize + 1.5, 48)
       const isOriginal = node.generation === 0
       const ringColor = isOriginal ? GENERATION_COLORS.original : GENERATION_COLORS.expanded
@@ -409,18 +445,36 @@ export default function Graph3DThreeJS({
         transparent: true,
         opacity: isOriginal ? 0.7 : 0.4,
         side: THREE.DoubleSide,
+        depthWrite: false,
       })
       const ring = new THREE.Mesh(ringGeometry, ringMaterial)
+      ring.renderOrder = GRAPH_THUMBNAIL_VISUALS.ringRenderOrder
 
       nodeGroup.add(mesh)
       nodeGroup.add(ring)
+
+      let preservedRing: THREE.Mesh | null = null
+      if (preservedIds.has(node.id)) {
+        const preservedRingGeometry = new THREE.RingGeometry(ringSize + 4, ringSize + 6, 48)
+        const preservedRingMaterial = new THREE.MeshBasicMaterial({
+          color: GRAPH_SCENE_VISUALS.preservedRing,
+          transparent: true,
+          opacity: 0.95,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        })
+        preservedRing = new THREE.Mesh(preservedRingGeometry, preservedRingMaterial)
+        preservedRing.renderOrder = GRAPH_THUMBNAIL_VISUALS.ringRenderOrder
+        nodeGroup.add(preservedRing)
+      }
+
       nodeGroup.position.set(node.x || 0, node.y || 0, node.z || 0)
-      nodeGroup.userData = { node, mainMesh: mesh, ring }
+      nodeGroup.userData = { node, mainMesh: mesh, ring, preservedRing }
 
       sceneRef.current!.add(nodeGroup)
       nodeObjectsRef.current.set(node.id, nodeGroup)
     })
-  }, [graphData.nodes])
+  }, [graphData.nodes, preservedIds])
 
   // Render edges with opacity/thickness based on similarity
   useEffect(() => {
@@ -447,23 +501,35 @@ export default function Graph3DThreeJS({
         new THREE.Vector3(targetNode.x || 0, targetNode.y || 0, targetNode.z || 0)
       )
 
-      // Edge thickness based on similarity (NEW: proportional encoding)
-      // Strong > 0.85: 2-3px, Medium 0.70-0.85: 1-1.5px, Weak < 0.70: 0.5px
-      const tubeRadius = link.value > 0.85 ? 1.5 : link.value > 0.70 ? 0.75 : 0.25
+      // Edge thickness based on similarity. Kept subordinate to thumbnail planes so
+      // dense graphs do not visually bury image nodes.
+      const tubeRadius = link.value > 0.85
+        ? GRAPH_EDGE_VISUALS.strongRadius
+        : link.value > 0.70
+          ? GRAPH_EDGE_VISUALS.mediumRadius
+          : GRAPH_EDGE_VISUALS.weakRadius
       const tubeGeometry = new THREE.TubeGeometry(curve, 4, tubeRadius, 6, false)
       
-      // Edge opacity based on similarity (NEW: proportional encoding)
-      // Strong: 0.6-0.8, Medium: 0.3-0.5, Weak: 0.1-0.25
-      const opacity = link.value > 0.85 ? 0.6 : link.value > 0.70 ? 0.3 : 0.1
+      // Edge opacity based on similarity. Dense 100+ node graphs can produce thousands
+      // of links, so opacity must stay restrained or the web overpowers thumbnails.
+      const opacity = link.value > 0.85
+        ? GRAPH_EDGE_VISUALS.strongOpacity
+        : link.value > 0.70
+          ? GRAPH_EDGE_VISUALS.mediumOpacity
+          : GRAPH_EDGE_VISUALS.weakOpacity
       
-      const brightness = 0.25 + link.value * 0.45
+      // Intentional data-driven exception: edge color is computed from similarity strength,
+      // not mapped to a single DOM token, so graph encoding remains unchanged.
+      const brightness = 0.32 + link.value * 0.36
       const material = new THREE.MeshBasicMaterial({
-        color: new THREE.Color(brightness * 0.9, brightness * 0.9, brightness),
+        color: new THREE.Color(brightness * 0.92, brightness * 0.96, brightness),
         transparent: true,
         opacity,
+        depthWrite: false,
       })
 
       const tube = new THREE.Mesh(tubeGeometry, material)
+      tube.renderOrder = 0
       tube.userData = { link, value: link.value, sourceNode, targetNode }
 
       sceneRef.current!.add(tube)
@@ -475,6 +541,16 @@ export default function Graph3DThreeJS({
   useEffect(() => {
     if (!outlinePassRef.current) return
 
+    nodeObjectsRef.current.forEach(group => {
+      const node = group.userData.node as GraphNode
+      const ring = group.userData.ring as THREE.Mesh
+      if (ring && ring.material instanceof THREE.MeshBasicMaterial) {
+        const isOriginal = node.generation === 0
+        ring.material.color.setHex(isOriginal ? GENERATION_COLORS.original : GENERATION_COLORS.expanded)
+        ring.material.opacity = isOriginal ? 0.7 : 0.4
+      }
+    })
+
     const selectedGroup = selectedNodeId ? nodeObjectsRef.current.get(selectedNodeId) : null
     if (selectedGroup) {
       outlinePassRef.current.selectedObjects = [selectedGroup.userData.mainMesh]
@@ -482,13 +558,13 @@ export default function Graph3DThreeJS({
       // Highlight ring for selected node
       const ring = selectedGroup.userData.ring as THREE.Mesh
       if (ring && ring.material instanceof THREE.MeshBasicMaterial) {
-        ring.material.color.setHex(0xffffff)
+        ring.material.color.setHex(GRAPH_SCENE_VISUALS.outlineVisible)
         ring.material.opacity = 0.9
       }
     } else {
       outlinePassRef.current.selectedObjects = []
     }
-  }, [selectedNodeId])
+  }, [graphData.nodes, selectedNodeId])
 
   // Mouse interaction handlers (FPS navigation removed)
   useEffect(() => {
@@ -497,7 +573,7 @@ export default function Graph3DThreeJS({
     const canvas = mountRef.current
 
     const onMouseClick = (event: MouseEvent) => {
-      if (!cameraRef.current) return
+      if (!cameraRef.current || loading) return
 
       const rect = canvas.getBoundingClientRect()
       mouseRef.current.x = ((event.clientX - rect.left) / rect.width) * 2 - 1
@@ -512,7 +588,7 @@ export default function Graph3DThreeJS({
         const nodeGroup = Array.from(nodeObjectsRef.current.values()).find(
           group => group.userData.mainMesh === intersects[0].object
         )
-        if (nodeGroup && !loading) {
+        if (nodeGroup) {
           onNodeSelect(nodeGroup.userData.node.id)
           onNodeClick?.(nodeGroup.userData.node)
         }
@@ -521,6 +597,11 @@ export default function Graph3DThreeJS({
 
     const onMouseMoveHover = (event: MouseEvent) => {
       if (!cameraRef.current) return
+
+      if (loading) {
+        clearHover()
+        return
+      }
 
       const rect = canvas.getBoundingClientRect()
       mouseRef.current.x = ((event.clientX - rect.left) / rect.width) * 2 - 1
@@ -539,9 +620,14 @@ export default function Graph3DThreeJS({
         const node = group.userData.node as GraphNode
         const ring = group.userData.ring as THREE.Mesh
         if (ring && ring.material instanceof THREE.MeshBasicMaterial) {
-          const isOriginal = node.generation === 0
-          ring.material.color.setHex(isOriginal ? GENERATION_COLORS.original : GENERATION_COLORS.expanded)
-          ring.material.opacity = isOriginal ? 0.7 : 0.4
+          if (node.id === selectedNodeId) {
+            ring.material.color.setHex(GRAPH_SCENE_VISUALS.outlineVisible)
+            ring.material.opacity = 0.9
+          } else {
+            const isOriginal = node.generation === 0
+            ring.material.color.setHex(isOriginal ? GENERATION_COLORS.original : GENERATION_COLORS.expanded)
+            ring.material.opacity = isOriginal ? 0.7 : 0.4
+          }
         }
       })
 
@@ -557,7 +643,7 @@ export default function Graph3DThreeJS({
           
           const ring = nodeGroup.userData.ring as THREE.Mesh
           if (ring && ring.material instanceof THREE.MeshBasicMaterial) {
-            ring.material.color.setHex(0xffffff)
+            ring.material.color.setHex(GRAPH_SCENE_VISUALS.outlineVisible)
             ring.material.opacity = 0.9
           }
           
@@ -584,16 +670,36 @@ export default function Graph3DThreeJS({
       }
     }
 
+    const onPointerDown = () => {
+      cancelCameraAnimation()
+      canvas.style.cursor = 'grabbing'
+    }
+
+    const onPointerUp = () => {
+      canvas.style.cursor = hoveredNodeRef.current ? 'pointer' : 'grab'
+    }
+
+    const onPointerLeave = () => {
+      clearHover()
+      canvas.style.cursor = 'grab'
+    }
+
     canvas.addEventListener('click', onMouseClick)
     canvas.addEventListener('mousemove', onMouseMoveHover)
     canvas.addEventListener('wheel', onWheel)
+    canvas.addEventListener('pointerdown', onPointerDown)
+    window.addEventListener('pointerup', onPointerUp)
+    canvas.addEventListener('pointerleave', onPointerLeave)
 
     return () => {
       canvas.removeEventListener('click', onMouseClick)
       canvas.removeEventListener('mousemove', onMouseMoveHover)
       canvas.removeEventListener('wheel', onWheel)
+      canvas.removeEventListener('pointerdown', onPointerDown)
+      window.removeEventListener('pointerup', onPointerUp)
+      canvas.removeEventListener('pointerleave', onPointerLeave)
     }
-  }, [loading, onNodeSelect, onNodeClick])
+  }, [cancelCameraAnimation, loading, onNodeClick, onNodeSelect, selectedNodeId])
 
   // Animation loop (FPS navigation removed)
   useEffect(() => {
@@ -613,6 +719,7 @@ export default function Graph3DThreeJS({
         if (cameraRef.current) {
           obj.userData.mainMesh.lookAt(cameraRef.current.position)
           obj.userData.ring.lookAt(cameraRef.current.position)
+          obj.userData.preservedRing?.lookAt(cameraRef.current.position)
         }
       })
 
@@ -631,6 +738,7 @@ export default function Graph3DThreeJS({
   }, [])
 
   const resetCamera = useCallback(() => {
+    cancelCameraAnimation()
     if (cameraRef.current && orbitControlsRef.current) {
       const startPos = cameraRef.current.position.clone()
       const endPos = new THREE.Vector3(0, 0, 800)
@@ -646,16 +754,19 @@ export default function Graph3DThreeJS({
         orbitControlsRef.current!.target.set(0, 0, 0)
 
         if (progress < 1) {
-          requestAnimationFrame(animateReset)
+          cameraAnimationIdRef.current = requestAnimationFrame(animateReset)
         } else {
+          orbitControlsRef.current!.update()
+          cameraAnimationIdRef.current = null
           setZoomLevel(100)
         }
       }
       animateReset()
     }
-  }, [])
+  }, [cancelCameraAnimation])
 
   const focusNode = useCallback((node: GraphNode) => {
+    cancelCameraAnimation()
     if (cameraRef.current && orbitControlsRef.current && node.x !== undefined && node.y !== undefined) {
       const targetPosition = new THREE.Vector3(node.x, node.y, node.z || 0)
       const offset = new THREE.Vector3(80, 80, 120)
@@ -675,12 +786,15 @@ export default function Graph3DThreeJS({
         orbitControlsRef.current!.target.lerpVectors(startTarget, targetPosition, eased)
 
         if (progress < 1) {
-          requestAnimationFrame(animateCamera)
+          cameraAnimationIdRef.current = requestAnimationFrame(animateCamera)
+        } else {
+          orbitControlsRef.current!.update()
+          cameraAnimationIdRef.current = null
         }
       }
       animateCamera()
     }
-  }, [])
+  }, [cancelCameraAnimation])
 
   const spreadOutNodes = useCallback(() => {
     graphData.nodes.forEach((node, index) => {
@@ -715,6 +829,7 @@ export default function Graph3DThreeJS({
   }, [graphData.nodes])
 
   const handleZoom = useCallback((direction: 'in' | 'out') => {
+    cancelCameraAnimation()
     if (!cameraRef.current || !orbitControlsRef.current) return
 
     const factor = direction === 'in' ? 0.8 : 1.25
@@ -736,21 +851,42 @@ export default function Graph3DThreeJS({
       cameraRef.current!.position.lerpVectors(startPos, newPosition, eased)
 
       if (progress < 1) {
-        requestAnimationFrame(animateZoom)
+        cameraAnimationIdRef.current = requestAnimationFrame(animateZoom)
       } else {
+        orbitControlsRef.current!.update()
+        cameraAnimationIdRef.current = null
         setZoomLevel(Math.round((800 / newDistance) * 100))
       }
     }
     animateZoom()
-  }, [])
+  }, [cancelCameraAnimation])
 
   // Get selected node for display in controls panel
   const selectedNode = useMemo(() => {
     return selectedNodeId ? nodes.find(n => n.id === selectedNodeId) : null
   }, [selectedNodeId, nodes])
 
+  const preservedSelected = selectedNodeId ? preservedIds.has(selectedNodeId) : false
+  const graphAccessibleStatus = statusText
+    ?? (loading
+      ? 'Graph is updating while similar images load'
+      : graphInitialized
+        ? `${graphData.nodes.length} graph nodes and ${graphData.links.length} graph edges ready.`
+        : 'Graph visualization is initializing.')
+
   return (
-    <div className={`graph3d-container ${loading ? 'loading' : ''}`}>
+    <div
+      className={`graph3d-container ${loading ? 'loading' : ''}`}
+      role="region"
+      aria-label="3D similarity graph"
+      aria-busy={loading}
+      aria-describedby="graph3d-status"
+    >
+      <div id="graph3d-status" className="sr-only" role="status" aria-live="polite">
+        {graphAccessibleStatus}
+        {preservedSelected ? ' Selected node is shown because selected despite the current threshold.' : ''}
+      </div>
+
       <div ref={mountRef} className="graph3d-canvas" />
 
       <button
@@ -788,12 +924,12 @@ export default function Graph3DThreeJS({
           <div className="controls-section">
             <div className="section-label">View Controls</div>
             <div className="graph3d-actions">
-              <button className="btn-3d" onClick={resetCamera} title="Reset view">
+              <button className="btn-3d" type="button" onClick={resetCamera} disabled={!graphInitialized || loading} title="Reset view">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                   <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
                 </svg>
               </button>
-              <button className="btn-3d" onClick={spreadOutNodes} title="Spread nodes">
+              <button className="btn-3d" type="button" onClick={spreadOutNodes} disabled={!graphInitialized || loading || graphData.nodes.length === 0} title="Spread nodes">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                   <path d="M8 3v3a2 2 0 0 1-2 2H3m18 0h-3a2 2 0 0 1-2-2V3m0 18v-3a2 2 0 0 1 2-2h3M3 16h3a2 2 0 0 1 2 2v3" />
                 </svg>
@@ -804,7 +940,7 @@ export default function Graph3DThreeJS({
           <div className="controls-section">
             <div className="section-label">Zoom</div>
             <div className="zoom-controls">
-              <button className="zoom-btn" onClick={() => handleZoom('out')} title="Zoom out">
+              <button className="zoom-btn" type="button" onClick={() => handleZoom('out')} disabled={!graphInitialized || loading} title="Zoom out">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                   <circle cx="11" cy="11" r="8" />
                   <path d="M21 21l-4.35-4.35M8 11h6" />
@@ -819,7 +955,7 @@ export default function Graph3DThreeJS({
                 </div>
                 <span className="zoom-value">{zoomLevel}%</span>
               </div>
-              <button className="zoom-btn" onClick={() => handleZoom('in')} title="Zoom in">
+              <button className="zoom-btn" type="button" onClick={() => handleZoom('in')} disabled={!graphInitialized || loading} title="Zoom in">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                   <circle cx="11" cy="11" r="8" />
                   <path d="M21 21l-4.35-4.35M11 8v6M8 11h6" />
@@ -839,7 +975,16 @@ export default function Graph3DThreeJS({
                   <div className="selected-node-score">
                     Similarity: {selectedNode.querySimilarity.toFixed(2)}
                   </div>
-                  <button className="fly-to-btn" onClick={() => focusNode(selectedNode)}>
+                  {preservedIds.has(selectedNode.id) && (
+                    <div
+                      className="selected-node-preserved"
+                      role="status"
+                      aria-label="Shown because selected despite current threshold"
+                    >
+                      ⊙ Shown because selected
+                    </div>
+                  )}
+                  <button className="fly-to-btn" type="button" onClick={() => focusNode(selectedNode)} disabled={!graphInitialized || loading}>
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                       <path d="M5 12h14M12 5l7 7-7 7" />
                     </svg>
@@ -885,6 +1030,9 @@ export default function Graph3DThreeJS({
             <div className="tooltip-score">
               Query similarity: {hoveredNode.querySimilarity.toFixed(2)}
             </div>
+            {preservedIds.has(hoveredNode.id) && (
+              <div className="tooltip-preserved">⊙ Shown because selected</div>
+            )}
             {!loading && <p className="tooltip-hint">Click to search similar</p>}
           </div>
         </div>

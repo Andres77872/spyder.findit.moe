@@ -4,7 +4,11 @@ import ResultList from './ResultList'
 import DetailPanel from './DetailPanel'
 import ViewToggle from './ViewToggle'
 import type { ResultItem, ViewState, SortBy, GraphLink } from '../types'
-import { cosineSimilarity } from '../types'
+import {
+  computePairwiseLinks,
+  filterLinksByThreshold,
+  getThresholdPreservationInfo,
+} from '../utils/graphData'
 import './GraphContainer.css'
 
 interface NodeCountInfo {
@@ -19,6 +23,7 @@ interface Props {
   viewMode: ViewState
   threshold: number
   loading: boolean
+  loadingStatus?: string | null
   error: string | null
   nodeCountInfo: NodeCountInfo
   onNodeSelect: (id: string) => void
@@ -36,6 +41,7 @@ export default function GraphContainer({
   viewMode,
   threshold,
   loading,
+  loadingStatus,
   error,
   nodeCountInfo,
   onNodeSelect,
@@ -48,23 +54,25 @@ export default function GraphContainer({
   const [sortBy, setSortBy] = useState<SortBy>('querySimilarity-desc')
   const listRef = useRef<HTMLDivElement>(null)
 
-  // Compute pairwise similarities for links (used by ResultList and DetailPanel)
+  // Compute thresholded pairwise similarities for links (used by ResultList and DetailPanel)
   const links = useMemo<GraphLink[]>(() => {
-    const links: GraphLink[] = []
-    for (let i = 0; i < dataItems.length; i++) {
-      for (let j = i + 1; j < dataItems.length; j++) {
-        const similarity = cosineSimilarity(dataItems[i].vector, dataItems[j].vector)
-        if (similarity > threshold) {
-          links.push({
-            source: dataItems[i].id,
-            target: dataItems[j].id,
-            value: similarity,
-          })
-        }
-      }
-    }
-    return links
+    return filterLinksByThreshold(computePairwiseLinks(dataItems), threshold)
   }, [dataItems, threshold])
+
+  const { preservedIds } = useMemo(() => {
+    return getThresholdPreservationInfo(dataItems, threshold, selectedNodeId)
+  }, [dataItems, threshold, selectedNodeId])
+
+  const countLabel = nodeCountInfo.visible === nodeCountInfo.total
+    ? 'visible graph/list nodes (all total results)'
+    : `visible graph/list nodes / ${nodeCountInfo.total} total results`
+
+  const preservedCount = preservedIds.size
+  const graphStatusText = loading
+    ? (loadingStatus ?? 'Graph is updating while similar images load')
+    : preservedCount > 0
+      ? `${nodeCountInfo.visible} visible graph/list nodes. ${preservedCount} selected item shown because selected despite the current threshold.`
+      : `${nodeCountInfo.visible} visible graph/list nodes. Graph controls are ready.`
 
   // Get selected item for detail panel
   const selectedItem = useMemo(() => {
@@ -112,13 +120,23 @@ export default function GraphContainer({
         {announcement}
       </div>
 
+      <div
+        id="graph-status"
+        aria-live="polite"
+        aria-atomic="true"
+        className="sr-only"
+        role="status"
+      >
+        {graphStatusText}
+      </div>
+
       {/* Header with view toggle, controls */}
       <div className="tri-panel-header">
         <ViewToggle viewMode={viewMode} onViewModeChange={onViewModeChange} />
         
         <div className="node-count-indicator">
           <span className="node-count-value">{nodeCountInfo.visible}</span>
-          <span className="node-count-label">/ {nodeCountInfo.total} nodes</span>
+          <span className="node-count-label">{countLabel}</span>
         </div>
 
         <div className="threshold-control-header">
@@ -193,6 +211,7 @@ export default function GraphContainer({
               items={filteredItems}
               links={links}
               selectedId={selectedNodeId}
+              preservedIds={preservedIds}
               threshold={threshold}
               sortBy={sortBy}
               onSelect={onNodeSelect}
@@ -207,13 +226,15 @@ export default function GraphContainer({
             id="graph-panel"
             role="tabpanel"
             aria-labelledby="graph-tab"
+            aria-describedby="graph-status"
+            aria-busy={loading}
             className={`panel graph-panel ${viewMode === 'graph' ? 'full-width' : ''}`}
           >
             {loading && (
-              <div className="loading-overlay">
+              <div className="loading-overlay" role="status" aria-live="polite">
                 <div className="loading-content">
                   <div className="loading-spinner large" />
-                  <p>Analyzing image similarity...</p>
+                  <p>{loadingStatus ?? 'Analyzing image similarity...'}</p>
                 </div>
               </div>
             )}
@@ -222,8 +243,10 @@ export default function GraphContainer({
               <Graph3DThreeJS
                 dataItems={filteredItems}
                 selectedNodeId={selectedNodeId}
+                preservedIds={preservedIds}
                 threshold={threshold}
                 loading={loading}
+                statusText={graphStatusText}
                 onNodeSelect={onNodeSelect}
                 onNodeClick={onNodeClick}
               />

@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { useState } from 'react'
 import './LandingUploader.css'
 
 interface Props {
@@ -16,6 +16,13 @@ export default function LandingUploader({
   onDrop,
   onFileChange,
 }: Props) {
+  const [selectedFileName, setSelectedFileName] = useState<string | null>(null)
+
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    setSelectedFileName(e.target.files?.[0]?.name ?? null)
+    onFileChange(e)
+  }
+
   return (
     <div
       className="landing-uploader"
@@ -25,13 +32,15 @@ export default function LandingUploader({
       onDrop={onDrop}
     >
       <input
-        id="fileInput"
+        id="landing-upload-input"
+        className="sr-only landing-upload-input"
         type="file"
         accept="image/*"
-        onChange={onFileChange}
-        style={{ display: 'none' }}
+        onChange={handleFileChange}
+        aria-describedby="landing-upload-description landing-upload-file-types landing-upload-status landing-upload-jsdom-note"
       />
-      <label htmlFor="fileInput" className={`upload-area${dragActive ? ' active' : ''}`}>
+      <label htmlFor="landing-upload-input" className={`upload-area${dragActive ? ' active' : ''}`}>
+        <span className="sr-only">Upload image file</span>
         <div className="upload-icon">
           <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
@@ -47,8 +56,16 @@ export default function LandingUploader({
           </h1>
           <p className="app-subtitle">Visual Image Search Engine</p>
           <div className="upload-instructions">
-            <p className="main-instruction">Drop an image here or click to browse</p>
-            <p className="file-types">Supports: JPG, PNG, GIF, WebP</p>
+            <p id="landing-upload-description" className="main-instruction">
+              Drop an image here or click to browse
+            </p>
+            <p id="landing-upload-file-types" className="file-types">Supports: JPG, PNG, GIF, WebP</p>
+            <p id="landing-upload-status" className="selected-file-status" aria-live="polite">
+              {selectedFileName ? `Selected file: ${selectedFileName}` : 'No file selected'}
+            </p>
+            <p id="landing-upload-jsdom-note" className="sr-only">
+              Native file-picker activation requires manual browser validation.
+            </p>
           </div>
         </div>
       </label>

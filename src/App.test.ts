@@ -1,57 +1,14 @@
 import { describe, it, expect } from 'vitest'
-import type { ResultItem, GraphLink } from './types'
-import { cosineSimilarity, computeMaxEdgeSimilarity } from './types'
-
-// Re-implement pruneNodesFIFO for testing (it's not exported from App.tsx)
-function pruneNodesFIFO(items: ResultItem[], max: number = 128): ResultItem[] {
-  if (items.length <= max) return items
-  
-  const sorted = [...items].sort((a, b) => {
-    if (a.generation === 0 && b.generation !== 0) return -1
-    if (a.generation !== 0 && b.generation === 0) return 1
-    return b.querySimilarity - a.querySimilarity
-  })
-  
-  return sorted.slice(0, max)
-}
-
-// Re-implement computePairwiseLinks for testing
-function computePairwiseLinks(items: ResultItem[]): GraphLink[] {
-  const links: GraphLink[] = []
-  for (let i = 0; i < items.length; i++) {
-    for (let j = i + 1; j < items.length; j++) {
-      const similarity = cosineSimilarity(items[i].vector, items[j].vector)
-      links.push({
-        source: items[i].id,
-        target: items[j].id,
-        value: similarity,
-      })
-    }
-  }
-  return links
-}
-
-// Re-implement filterNodesByThreshold for testing (App.tsx logic)
-function filterNodesByThreshold(
-  items: ResultItem[],
-  threshold: number,
-  selectedNodeId: string | null
-): ResultItem[] {
-  const links = computePairwiseLinks(items)
-  const thresholdedLinks = links.filter(link => link.value >= threshold)
-  
-  const nodeMaxSimilarity = new Map<string, number>()
-  for (const item of items) {
-    const maxSim = computeMaxEdgeSimilarity(item.id, thresholdedLinks)
-    nodeMaxSimilarity.set(item.id, maxSim)
-  }
-  
-  return items.filter(item => {
-    const maxSim = nodeMaxSimilarity.get(item.id) || 0
-    if (item.id === selectedNodeId) return true
-    return maxSim >= threshold
-  })
-}
+import type { ResultItem, SearchResultAPIItem } from './types'
+import { cosineSimilarity, generateNodeId } from './types'
+import {
+  computePairwiseLinks,
+  filterLinksByThreshold,
+  filterNodesByThreshold,
+  getThresholdPreservationInfo,
+  processApiItems,
+  pruneNodesFIFO,
+} from './utils/graphData'
 
 describe('pruneNodesFIFO', () => {
   const createMockItem = (id: string, generation: number, querySimilarity: number): ResultItem => ({
@@ -72,6 +29,17 @@ describe('pruneNodesFIFO', () => {
     const result = pruneNodesFIFO(items, 128)
     expect(result.length).toBe(2)
     expect(result).toEqual(items)
+  })
+
+  it('preserves the boundary when count equals max', () => {
+    const items = Array.from({ length: 128 }, (_, i) =>
+      createMockItem(`node-${i}`, 0, i / 128)
+    )
+
+    const result = pruneNodesFIFO(items, 128)
+
+    expect(result).toEqual(items)
+    expect(result.length).toBe(128)
   })
 
   it('prunes items when count exceeds max', () => {
@@ -127,6 +95,91 @@ describe('pruneNodesFIFO', () => {
     // All gen 0 should be kept before any gen > 0
     expect(result.every(i => i.generation === 0)).toBe(true)
     expect(result.map(i => i.id)).toEqual(['gen0-high', 'gen0-low'])
+  })
+})
+
+describe('processApiItems', () => {
+  const createApiItem = (img: string, query: string, vector: number[]): SearchResultAPIItem => ({
+    vector,
+    content: [{ img, query }],
+  })
+
+  it('returns an empty list for empty inputs', () => {
+    expect(processApiItems([], [1, 0, 0], 0)).toEqual([])
+  })
+
+  it('preserves duplicate API results for App-owned dedupe policy', () => {
+    const img = 'https://danbooru.donmai.us/example.jpg'
+    const processed = processApiItems([
+      createApiItem(img, 'same', [1, 0, 0]),
+      createApiItem(img, 'same', [1, 0, 0]),
+    ], [1, 0, 0], 2)
+
+    expect(processed).toHaveLength(2)
+    expect(processed.every(item => item.id === generateNodeId(img))).toBe(true)
+    expect(processed.every(item => item.generation === 2)).toBe(true)
+  })
+
+  it('drops incomplete API items without throwing', () => {
+    const processed = processApiItems([
+      { vector: [1, 0, 0] },
+      { vector: [1, 0, 0], content: [{ img: '', query: 'missing image' }] },
+      createApiItem('https://gelbooru.com/item.jpg', 'valid', [1, 0, 0]),
+    ], null)
+
+    expect(processed).toHaveLength(1)
+    expect(processed[0].querySimilarity).toBe(0)
+    expect(processed[0].sourcePool).toBe('gelbooru')
+  })
+
+  it('drops API items without usable vectors when computing query similarity', () => {
+    const processed = processApiItems([
+      { content: [{ img: 'https://example.com/missing-vector.jpg', query: 'missing vector' }] } as SearchResultAPIItem,
+      createApiItem('https://gelbooru.com/item.jpg', 'valid', [1, 0, 0]),
+    ], [1, 0, 0])
+
+    expect(processed).toHaveLength(1)
+    expect(processed[0].query).toBe('valid')
+    expect(processed[0].querySimilarity).toBe(1)
+  })
+})
+
+describe('computePairwiseLinks and filterLinksByThreshold', () => {
+  const createMockItem = (id: string, vector: number[]): ResultItem => ({
+    id,
+    vector,
+    img: `https://example.com/${id}.jpg`,
+    query: id,
+    querySimilarity: 0.5,
+    generation: 0,
+    sourcePool: 'unknown',
+  })
+
+  it('returns an empty link list for empty and singleton inputs', () => {
+    expect(computePairwiseLinks([])).toEqual([])
+    expect(computePairwiseLinks([createMockItem('a', [1, 0])])).toEqual([])
+  })
+
+  it('computes source target and similarity for each unique pair', () => {
+    const links = computePairwiseLinks([
+      createMockItem('a', [1, 0]),
+      createMockItem('b', [0.75, Math.sqrt(1 - 0.75 * 0.75)]),
+      createMockItem('c', [0, 1]),
+    ])
+
+    expect(links).toHaveLength(3)
+    expect(links[0]).toMatchObject({ source: 'a', target: 'b' })
+    expect(links[0].value).toBeCloseTo(0.75, 5)
+  })
+
+  it('filters links inclusively at threshold boundaries', () => {
+    const links = [
+      { source: 'a', target: 'b', value: 0.74 },
+      { source: 'a', target: 'c', value: 0.75 },
+      { source: 'a', target: 'd', value: 0.76 },
+    ]
+
+    expect(filterLinksByThreshold(links, 0.75).map(link => link.target)).toEqual(['c', 'd'])
   })
 })
 
@@ -206,6 +259,31 @@ describe('Threshold node filtering (max-edge semantics)', () => {
     
     // Both should pass because max-edge >= 0.75 (inclusive)
     expect(result.length).toBe(2)
+  })
+
+  it('reports selected-node threshold preservation metadata', () => {
+    const items = [
+      createMockItem('connected', [1, 0, 0], 0.9),
+      createMockItem('connected2', [0.8, 0.6, 0], 0.85),
+      createMockItem('isolated', [0, 0, 1], 0.5),
+    ]
+
+    const info = getThresholdPreservationInfo(items, 0.75, 'isolated')
+
+    expect(info.preservedIds.has('isolated')).toBe(true)
+    expect(info.maxSimilarityById.get('connected')).toBeCloseTo(0.8, 5)
+    expect(info.maxSimilarityById.get('isolated')).toBe(0)
+  })
+
+  it('does not mark selected nodes preserved when they meet the threshold normally', () => {
+    const items = [
+      createMockItem('a', [1, 0, 0], 0.9),
+      createMockItem('b', [0.8, 0.6, 0], 0.85),
+    ]
+
+    const info = getThresholdPreservationInfo(items, 0.75, 'a')
+
+    expect(info.preservedIds.size).toBe(0)
   })
 
   it('unified semantics: App and Graph use the same rule', () => {

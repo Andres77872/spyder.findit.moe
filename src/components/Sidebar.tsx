@@ -1,4 +1,3 @@
-import { useRef } from 'react'
 import type { ResultItem } from '../types'
 import './Sidebar.css'
 
@@ -6,6 +5,7 @@ interface Props {
   file: File
   dataItems: ResultItem[]
   loading: boolean
+  loadingStatus?: string | null
   error: string | null
   onUpload: () => void
   onClear: () => void
@@ -15,20 +15,16 @@ export default function Sidebar({
   file,
   dataItems,
   loading,
+  loadingStatus,
   error,
   onUpload,
   onClear,
 }: Props) {
-  const handleMouseMove = useRef((e: React.MouseEvent<HTMLButtonElement>) => {
-    const rect = e.currentTarget.getBoundingClientRect()
-    const x = ((e.clientX - rect.left) / rect.width) * 100
-    const y = ((e.clientY - rect.top) / rect.height) * 100
-    e.currentTarget.style.setProperty('--x', `${x}%`)
-    e.currentTarget.style.setProperty('--y', `${y}%`)
-  }).current
+  const uploadStatus = loadingStatus ?? 'Searching for similar images'
+  const selectedFileStatus = `Selected image ${file.name} is ready to search`
 
   return (
-    <div className="sidebar">
+    <div id="app-sidebar" className="sidebar" aria-busy={loading}>
       <div className="sidebar-header">
         <h2 className="sidebar-title">
           <span className="title-find">Find</span>
@@ -55,7 +51,8 @@ export default function Sidebar({
           className="btn btn-primary"
           onClick={onUpload}
           disabled={loading}
-          onMouseMove={handleMouseMove}
+          aria-describedby="sidebar-selected-file-status sidebar-operation-status"
+          aria-label={loading ? uploadStatus : 'Search similar images for selected file'}
         >
           {loading ? (
             <>
@@ -77,7 +74,8 @@ export default function Sidebar({
           className="btn btn-secondary"
           onClick={onClear}
           disabled={loading}
-          onMouseMove={handleMouseMove}
+          aria-describedby="sidebar-operation-status"
+          aria-label={loading ? 'Clear disabled while search is in progress' : 'Clear selected image and results'}
         >
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                strokeWidth="2">
@@ -86,6 +84,28 @@ export default function Sidebar({
           </svg>
           Clear
         </button>
+      </div>
+
+      <div
+        id="sidebar-selected-file-status"
+        className="sidebar-status"
+        role="status"
+        aria-live="polite"
+      >
+        {selectedFileStatus}
+      </div>
+
+      <div
+        id="sidebar-operation-status"
+        className="sidebar-status"
+        role="status"
+        aria-live="polite"
+      >
+        {loading
+          ? uploadStatus
+          : error
+            ? 'Search stopped. Error details and retry are available in the results area.'
+            : 'Search controls are ready.'}
       </div>
 
       {error && (
@@ -102,8 +122,8 @@ export default function Sidebar({
 
       {dataItems.length > 0 && (
         <div className="results-info">
-          <h3>Results</h3>
-          <p>{dataItems.length} similar images found</p>
+          <h3>Total results</h3>
+          <p>{dataItems.length} total similar images loaded</p>
           <p className="hint">Click any node to expand your search</p>
         </div>
       )}

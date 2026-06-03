@@ -1,6 +1,6 @@
 .btn-icon {
-  background: var(--bg-card);
-  border: 1px solid var(--border-color);
+  background: var(--surface-panel-strong);
+  border: 1px solid var(--border-default);
   padding: 0.5rem;
   cursor: pointer;
   color: var(--text-secondary);
@@ -14,9 +14,9 @@
 }
 
 .btn-icon:hover {
-  background: var(--bg-muted);
+  background: var(--state-hover-bg);
   color: var(--text-primary);
-  border-color: var(--border-light);
+  border-color: var(--state-hover-border);
 }
 
 .btn-icon svg {
@@ -26,6 +26,11 @@
 
 .expand-toggle {
   margin-left: 0;
+}
+
+.expand-toggle:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
 }
 
 .app-container.loaded .expand-toggle {
@@ -49,18 +54,27 @@
 
 @media (max-width: 768px) {
   .expand-toggle {
-    display: none;
+    position: absolute;
+    top: 0.75rem;
+    right: 0.75rem;
+    left: auto;
+    z-index: 120;
+    width: 44px;
+    height: 44px;
+    margin: 0;
+    transform: none;
+    background: var(--surface-panel-strong);
+    box-shadow: var(--shadow-floating);
   }
-}
 
-/* Dark mode adjustments */
-@media (prefers-color-scheme: dark) {
-  .btn-icon {
-    background: var(--bg-card);
-    border-color: var(--border-color);
+  .app-container.loaded .expand-toggle,
+  .app-container.loaded.expanded .expand-toggle {
+    left: auto;
+    right: 0.75rem;
+    transform: none;
   }
-  
-  .btn-icon:hover {
-    background: var(--bg-muted);
+
+  .app-container.loaded.expanded .expand-toggle svg {
+    transform: rotate(90deg);
   }
 }
