@@ -1,42 +1,27 @@
 .btn-icon {
   background: var(--bg-card);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
-  border: 1px solid var(--border-light);
-  padding: 0.75rem;
+  border: 1px solid var(--border-color);
+  padding: 0.5rem;
   cursor: pointer;
   color: var(--text-secondary);
-  transition: all var(--transition-base);
+  transition: background-color var(--transition-fast), border-color var(--transition-fast);
   border-radius: var(--radius-md);
-  box-shadow: var(--shadow-md);
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 44px;
-  height: 44px;
+  width: 36px;
+  height: 36px;
 }
 
 .btn-icon:hover {
-  background: var(--bg-primary);
-  color: var(--primary-color);
-  border-color: var(--primary-light);
-  transform: translateX(2px);
-  box-shadow: var(--shadow-lg);
-}
-
-.btn-icon:active {
-  transform: translateX(0);
-  box-shadow: var(--shadow-sm);
+  background: var(--bg-muted);
+  color: var(--text-primary);
+  border-color: var(--border-light);
 }
 
 .btn-icon svg {
-  width: 20px;
-  height: 20px;
-  transition: transform var(--transition-base);
-}
-
-.btn-icon:hover svg {
-  transform: scale(1.1);
+  width: 16px;
+  height: 16px;
 }
 
 .expand-toggle {
@@ -45,16 +30,16 @@
 
 .app-container.loaded .expand-toggle {
   position: absolute;
-  top: 1.5rem;
-  left: 380px;
+  top: 1rem;
+  left: 340px;
   z-index: 20;
   margin: 0;
   transform: translateX(-50%);
-  transition: all var(--transition-slow);
+  transition: left var(--transition-slow);
 }
 
 .app-container.loaded.expanded .expand-toggle {
-  left: 2rem;
+  left: 1rem;
   transform: translateX(0);
 }
 
@@ -71,12 +56,11 @@
 /* Dark mode adjustments */
 @media (prefers-color-scheme: dark) {
   .btn-icon {
-    background: rgba(30, 41, 59, 0.8);
+    background: var(--bg-card);
     border-color: var(--border-color);
   }
   
   .btn-icon:hover {
-    background: rgba(51, 65, 85, 0.9);
-    border-color: var(--primary-color);
+    background: var(--bg-muted);
   }
 }

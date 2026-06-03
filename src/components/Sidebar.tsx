@@ -1,11 +1,10 @@
 import { useRef } from 'react'
+import type { ResultItem } from '../types'
 import './Sidebar.css'
-
-type DataItem = { vector: number[]; img: string; query: string }
 
 interface Props {
   file: File
-  dataItems: DataItem[]
+  dataItems: ResultItem[]
   loading: boolean
   error: string | null
   onUpload: () => void
@@ -105,7 +104,7 @@ export default function Sidebar({
         <div className="results-info">
           <h3>Results</h3>
           <p>{dataItems.length} similar images found</p>
-          <p className="hint">Click any node in the graph to expand your search</p>
+          <p className="hint">Click any node to expand your search</p>
         </div>
       )}
       <div className="sidebar-footer">

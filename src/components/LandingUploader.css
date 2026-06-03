@@ -8,29 +8,7 @@
   align-items: center;
   justify-content: center;
   background: var(--bg-secondary);
-  background-image: var(--gradient-mesh);
   overflow: hidden;
-}
-
-.landing-uploader::before {
-  content: '';
-  position: absolute;
-  top: -50%;
-  left: -50%;
-  width: 200%;
-  height: 200%;
-  background: radial-gradient(circle at center, var(--primary-light) 0%, transparent 70%);
-  opacity: 0.05;
-  animation: rotate 30s linear infinite;
-}
-
-@keyframes rotate {
-  from {
-    transform: rotate(0deg);
-  }
-  to {
-    transform: rotate(360deg);
-  }
 }
 
 .upload-area {
@@ -39,189 +17,112 @@
   align-items: center;
   justify-content: center;
   width: 90vw;
-  max-width: 600px;
-  height: 450px;
+  max-width: 480px;
+  padding: 3rem 2rem;
   background: var(--bg-card);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
-  border: 1px solid var(--border-light);
-  border-radius: var(--radius-xl);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-lg);
   cursor: pointer;
-  transition: all var(--transition-slow);
-  box-shadow: var(--shadow-xl);
-  position: relative;
-  overflow: hidden;
-}
-
-.upload-area::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  background: var(--gradient-primary);
-  opacity: 0;
-  transition: opacity var(--transition-slow);
-  border-radius: var(--radius-xl);
+  transition: border-color var(--transition-base), box-shadow var(--transition-base);
 }
 
 .upload-area:hover {
-  transform: translateY(-4px) scale(1.02);
-  box-shadow: var(--shadow-xl), var(--shadow-glow);
-  border-color: var(--primary-light);
-}
-
-.upload-area:hover::before {
-  opacity: 0.05;
+  border-color: var(--text-tertiary);
+  box-shadow: var(--shadow-md);
 }
 
 .upload-area.active {
-  background: var(--bg-card);
-  border-color: var(--primary-color);
+  border-color: var(--text-primary);
+  border-style: dashed;
   border-width: 2px;
-  box-shadow: var(--shadow-xl), var(--shadow-glow);
-}
-
-.upload-area.active::before {
-  opacity: 0.1;
 }
 
 .upload-icon {
   color: var(--text-tertiary);
-  margin-bottom: 2rem;
-  transition: all var(--transition-slow);
-  z-index: 1;
-  position: relative;
-}
-
-.upload-icon svg {
-  filter: drop-shadow(0 4px 6px rgba(0, 0, 0, 0.1));
+  margin-bottom: 1.5rem;
+  transition: color var(--transition-base);
 }
 
 .upload-area:hover .upload-icon,
 .upload-area.active .upload-icon {
-  color: var(--primary-color);
-  transform: translateY(-5px) scale(1.1);
-}
-
-.upload-area:hover .upload-icon svg,
-.upload-area.active .upload-icon svg {
-  filter: drop-shadow(0 4px 10px var(--primary-light));
+  color: var(--text-secondary);
 }
 
 .landing-content {
   text-align: center;
-  z-index: 1;
-  position: relative;
 }
 
 .app-title {
-  font-size: 4rem;
-  font-weight: 800;
-  margin-bottom: 0.75rem;
-  letter-spacing: -0.03em;
-  animation: fadeIn 0.6s ease-out;
+  font-size: 2.5rem;
+  font-weight: 700;
+  margin-bottom: 0.5rem;
+  letter-spacing: -0.025em;
+  color: var(--text-primary);
 }
 
 .title-find {
   color: var(--text-primary);
-  background: linear-gradient(135deg, var(--text-primary) 0%, var(--text-secondary) 100%);
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
-  background-clip: text;
 }
 
 .title-it {
-  background: var(--gradient-primary);
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
-  background-clip: text;
-  position: relative;
+  color: var(--text-primary);
 }
 
 .title-it::after {
   content: '.';
-  position: absolute;
-  right: -0.2em;
-  color: var(--accent-color);
-  -webkit-text-fill-color: var(--accent-color);
+  color: var(--text-tertiary);
 }
 
 .app-subtitle {
-  font-size: 1.375rem;
+  font-size: 1rem;
   color: var(--text-secondary);
-  margin-bottom: 2.5rem;
+  margin-bottom: 2rem;
   font-weight: 400;
-  opacity: 0.9;
-  animation: fadeIn 0.8s ease-out 0.2s both;
 }
 
 .upload-instructions {
   display: flex;
   flex-direction: column;
-  gap: 0.75rem;
-  animation: fadeIn 1s ease-out 0.4s both;
-}
-
-.main-instruction {
-  font-size: 1.25rem;
-  color: var(--text-primary);
-  font-weight: 500;
-  display: flex;
-  align-items: center;
-  justify-content: center;
   gap: 0.5rem;
 }
 
-.main-instruction::before,
-.main-instruction::after {
-  content: '';
-  width: 40px;
-  height: 1px;
-  background: linear-gradient(90deg, transparent, var(--border-color), transparent);
+.main-instruction {
+  font-size: 0.9375rem;
+  color: var(--text-primary);
+  font-weight: 500;
 }
 
 .file-types {
-  font-size: 0.875rem;
-  color: var(--text-muted);
+  font-size: 0.8125rem;
+  color: var(--text-tertiary);
   font-weight: 400;
-  opacity: 0.8;
 }
 
 /* Responsive */
 @media (max-width: 768px) {
   .app-title {
-    font-size: 3rem;
-  }
-  
-  .app-subtitle {
-    font-size: 1.125rem;
+    font-size: 2rem;
   }
   
   .upload-area {
-    height: 400px;
+    padding: 2rem 1.5rem;
   }
 }
 
 @media (max-width: 480px) {
   .app-title {
-    font-size: 2.5rem;
-  }
-  
-  .main-instruction {
-    font-size: 1.125rem;
+    font-size: 1.75rem;
   }
 }
 
 /* Dark mode adjustments */
 @media (prefers-color-scheme: dark) {
   .upload-area {
-    background: rgba(30, 41, 59, 0.6);
+    background: var(--bg-card);
+    border-color: var(--border-color);
   }
   
-  .upload-area:hover .upload-icon svg,
-  .upload-area.active .upload-icon svg {
-    filter: drop-shadow(0 4px 15px rgba(129, 140, 248, 0.5));
+  .upload-area:hover {
+    border-color: var(--border-light);
   }
 }

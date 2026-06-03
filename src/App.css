@@ -1,6 +1,6 @@
 /* App layout for loaded and expanded views */
 .app-container {
-  transition: all var(--transition-slow);
+  transition: none;
 }
 
 .app-container.loaded {
@@ -10,7 +10,7 @@
   height: 100vh;
   display: flex;
   overflow: hidden;
-  background: var(--bg-secondary);
+  background: #0a0a0f;
   position: relative;
 }
 
@@ -19,7 +19,6 @@
   width: 0;
   min-width: 0;
   border-right: none;
-  box-shadow: none;
 }
 
 .app-container.expanded .graph-container {
@@ -28,12 +27,14 @@
 
 /* Smooth transitions for expand/collapse */
 .sidebar {
-  transition: all var(--transition-slow) cubic-bezier(0.4, 0, 0.2, 1);
+  transition: transform var(--transition-slow), width var(--transition-slow);
 }
 
 .graph-container {
-  transition: margin-left var(--transition-slow) cubic-bezier(0.4, 0, 0.2, 1);
+  transition: margin-left var(--transition-slow);
 }
+
+/* Tri-panel flex layout styles moved to GraphContainer.css */
 
 /* Mobile responsive layout */
 @media (max-width: 768px) {
@@ -64,6 +65,17 @@
 
 /* Tablet layout adjustments */
 @media (min-width: 769px) and (max-width: 1024px) {
+  .app-container.loaded .sidebar {
+    width: 280px;
+  }
+  
+  .app-container.loaded .expand-toggle {
+    left: 280px;
+  }
+}
+
+/* Desktop layout (>=1025px) */
+@media (min-width: 1025px) {
   .app-container.loaded .sidebar {
     width: 320px;
   }
