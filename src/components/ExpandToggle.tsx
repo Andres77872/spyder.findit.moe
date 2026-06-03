@@ -6,12 +6,18 @@ interface Props {
 }
 
 export default function ExpandToggle({ expanded, onToggle }: Props) {
+  const controlLabel = expanded
+    ? 'Show sidebar controls drawer'
+    : 'Hide sidebar controls drawer'
+
   return (
     <button
       className="btn-icon expand-toggle"
       onClick={onToggle}
-      title={expanded ? 'Show sidebar' : 'Hide sidebar'}
-      aria-label={expanded ? 'Show sidebar' : 'Hide sidebar'}
+      title={controlLabel}
+      aria-label={controlLabel}
+      aria-controls="app-sidebar"
+      aria-expanded={!expanded}
     >
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
         {expanded ? (
