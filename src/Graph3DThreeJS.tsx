@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js'
@@ -11,6 +11,7 @@ import {
   getNodeSizeTier,
 } from './types'
 import { computePairwiseLinks, filterLinksByThreshold, filterNodesByThreshold } from './utils/graphData'
+import { graphSceneColors, palette } from './theme/palette'
 import './Graph3DThreeJS.css'
 
 interface Props {
@@ -20,6 +21,7 @@ interface Props {
   threshold: number
   loading?: boolean
   statusText?: string
+  focusToken?: number
   onNodeSelect: (id: string) => void
   onNodeClick?: (node: ResultItem) => void
 }
@@ -38,18 +40,9 @@ function createGraphNode(item: ResultItem, index: number, total: number): GraphN
   }
 }
 
-// Local WebGL visual equivalents for the semantic dark-slate CSS token families.
-// Keep this as visual constants only; do not read CSS variables at runtime or refactor scene behavior.
 const GRAPH_SCENE_VISUALS = {
-  background: 0x0f172a, // --surface-base
+  ...graphSceneColors,
   fogDensity: 0.00016,
-  generationOriginal: 0xfbbf24, // --indicator-generation-original-text / warning family
-  generationExpanded: 0x71717a, // --indicator-generation-expanded-text / --text-subtle
-  preservedRing: 0x38bdf8, // --indicator-preserved-border hue, stronger for WebGL legibility
-  outlineVisible: 0xbae6fd, // --focus-ring family, restrained instead of pure white
-  outlineHidden: 0x334155, // --palette-slate-700
-  coolLight: 0x93c5fd, // restrained cool light for depth, not neon
-  softLight: 0xe0f2fe, // soft sky-white for scene lighting, avoids harsh pure white
 } as const
 
 const GRAPH_THUMBNAIL_VISUALS = {
@@ -68,6 +61,118 @@ const GRAPH_EDGE_VISUALS = {
   mediumRadius: 0.55,
   weakRadius: 0.2,
 } as const
+
+const GRAPH_CAMERA = {
+  fov: 60,
+  near: 0.1,
+  far: 15000,
+  homeDistance: 800,
+  minDistance: 68,
+  dampingFactor: 0.1,
+  rotateSpeed: 0.8,
+  zoomSpeed: 0.75,
+  panSpeed: 0.85,
+  polarMargin: 0.04,
+  nodeFrameFill: 0.34,
+  fitMargin: 1.45,
+  maxDistanceMultiple: 2.5,
+  targetPadding: 48,
+  focusMs: 640,
+  zoomMs: 240,
+  pickMinPx: 24,
+  dragSlopPx: 12,
+  clearSlopPx: 4,
+  zoomLabelIntervalMs: 120,
+} as const
+
+const HOME_VIEW = new THREE.Vector3(0.35, 0.5, 1).normalize()
+const _projected = new THREE.Vector3()
+const _camDir = new THREE.Vector3()
+const _toNode = new THREE.Vector3()
+
+type CameraFlight = {
+  fromPos: THREE.Vector3
+  toPos: THREE.Vector3
+  fromTarget: THREE.Vector3
+  toTarget: THREE.Vector3
+  start: number
+  duration: number
+}
+
+type NodePick = {
+  node: GraphNode
+  x: number
+  y: number
+  radius: number
+}
+
+type OrbitSettle = OrbitControls & {
+  _sphericalDelta: { set: (radius: number, phi: number, theta: number) => void }
+  _panOffset: { set: (x: number, y: number, z: number) => void }
+  _scale: number
+  _performCursorZoom: boolean
+}
+
+function prefersReducedMotion(): boolean {
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches
+}
+
+function easeOutCubic(progress: number): number {
+  return 1 - Math.pow(1 - progress, 3)
+}
+
+function framedDistance(worldSize: number, fovDeg: number, fill: number): number {
+  const fov = THREE.MathUtils.degToRad(fovDeg)
+  return worldSize / (2 * Math.tan(fov / 2) * fill)
+}
+
+function fitDistanceForRadius(radius: number, fovDeg: number, aspect: number, margin: number): number {
+  const vFov = THREE.MathUtils.degToRad(fovDeg)
+  const hFov = 2 * Math.atan(Math.tan(vFov / 2) * Math.max(aspect, 0.05))
+  const limiting = Math.min(vFov, hFov)
+  return (Math.max(radius, 1) * margin) / Math.sin(limiting / 2)
+}
+
+function viewOffset(camera: THREE.PerspectiveCamera, target: THREE.Vector3, distance: number): THREE.Vector3 {
+  const offset = camera.position.clone().sub(target)
+  if (offset.lengthSq() < 1e-6) offset.copy(HOME_VIEW)
+  return offset.normalize().multiplyScalar(distance)
+}
+
+function settleControls(controls: OrbitControls) {
+  const internals = controls as OrbitSettle
+  internals._sphericalDelta.set(0, 0, 0)
+  internals._panOffset.set(0, 0, 0)
+  internals._scale = 1
+  internals._performCursorZoom = false
+}
+
+function placeTooltip(
+  anchorX: number,
+  anchorY: number,
+  hitRadius: number,
+  tipWidth: number,
+  tipHeight: number,
+  boundsWidth: number,
+  boundsHeight: number,
+): { left: number; top: number } {
+  const gap = 12
+  const margin = 8
+  let left = anchorX + hitRadius + gap
+  if (left + tipWidth > boundsWidth - margin) {
+    left = anchorX - hitRadius - gap - tipWidth
+  }
+  left = Math.max(margin, Math.min(left, Math.max(margin, boundsWidth - tipWidth - margin)))
+
+  let top = anchorY - tipHeight / 2
+  const coversNode = left < anchorX + hitRadius && left + tipWidth > anchorX - hitRadius
+  if (coversNode) {
+    const above = anchorY - hitRadius - gap - tipHeight
+    top = above >= margin ? above : anchorY + hitRadius + gap
+  }
+  top = Math.max(margin, Math.min(top, Math.max(margin, boundsHeight - tipHeight - margin)))
+  return { left, top }
+}
 
 const GENERATION_COLORS = {
   original: GRAPH_SCENE_VISUALS.generationOriginal,
@@ -89,10 +194,13 @@ export default function Graph3DThreeJS({
   threshold,
   loading,
   statusText,
+  focusToken = 0,
   onNodeSelect,
   onNodeClick,
 }: Props) {
+  const containerRef = useRef<HTMLDivElement>(null)
   const mountRef = useRef<HTMLDivElement>(null)
+  const tooltipRef = useRef<HTMLDivElement>(null)
   const sceneRef = useRef<THREE.Scene | null>(null)
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null)
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null)
@@ -105,24 +213,38 @@ export default function Graph3DThreeJS({
   const textureLoaderRef = useRef(new THREE.TextureLoader())
   const textureCacheRef = useRef<Map<string, THREE.Texture>>(new Map())
   const animationIdRef = useRef<number | null>(null)
-  const cameraAnimationIdRef = useRef<number | null>(null)
-  const raycasterRef = useRef(new THREE.Raycaster())
-  const mouseRef = useRef(new THREE.Vector2())
   const hoveredNodeRef = useRef<GraphNode | null>(null)
+  const focusTargetRef = useRef<GraphNode | null>(null)
   const particleSystemRef = useRef<THREE.Points | null>(null)
+  const flightRef = useRef<CameraFlight | null>(null)
+  const userAdjustedViewRef = useRef(false)
+  const layoutKeyRef = useRef('')
+  const zoomLabelAtRef = useRef(0)
+  const boundsRef = useRef({
+    center: new THREE.Vector3(),
+    radius: 200,
+    fitDistance: GRAPH_CAMERA.homeDistance,
+  })
+  const publishZoomRef = useRef<(force?: boolean) => void>(() => {})
+  const syncBoundsRef = useRef<() => void>(() => {})
+  const snapHomeRef = useRef<() => void>(() => {})
+  const focusNodeRef = useRef<(node: GraphNode) => void>(() => {})
+  const focusTokenRef = useRef(focusToken)
+  focusTokenRef.current = focusToken
+  const gestureRef = useRef({
+    ids: new Set<number>(),
+    x: 0,
+    y: 0,
+    multi: false,
+  })
 
   const [hoveredNode, setHoveredNode] = useState<GraphNode | null>(null)
-  const [hoverPos, setHoverPos] = useState({ x: 0, y: 0 })
+  const [hoverAnchor, setHoverAnchor] = useState<{ x: number; y: number; radius: number } | null>(null)
+  const [tooltipPos, setTooltipPos] = useState({ left: 8, top: 8 })
   const [showControls, setShowControls] = useState(true)
   const [zoomLevel, setZoomLevel] = useState(100)
   const [graphInitialized, setGraphInitialized] = useState(false)
-
-  const cancelCameraAnimation = useCallback(() => {
-    if (cameraAnimationIdRef.current !== null) {
-      cancelAnimationFrame(cameraAnimationIdRef.current)
-      cameraAnimationIdRef.current = null
-    }
-  }, [])
+  const [space, setSpace] = useState<'full' | 'tight' | 'minimal'>('full')
 
   // Create graph nodes from data items
   const nodes = useMemo<GraphNode[]>(() => {
@@ -159,6 +281,238 @@ export default function Graph3DThreeJS({
     nodes: filteredNodes,
     links: filteredLinks,
   }), [filteredNodes, filteredLinks])
+
+  const publishZoom = useCallback((force = false) => {
+    const controls = orbitControlsRef.current
+    if (!controls) return
+    const now = performance.now()
+    if (!force && now - zoomLabelAtRef.current < GRAPH_CAMERA.zoomLabelIntervalMs) return
+    zoomLabelAtRef.current = now
+    const baseline = Math.max(boundsRef.current.fitDistance, 1)
+    const percent = Math.round((baseline / Math.max(controls.getDistance(), 1)) * 100)
+    const next = Math.max(1, Math.min(400, percent))
+    setZoomLevel(prev => (prev === next ? prev : next))
+  }, [])
+  publishZoomRef.current = publishZoom
+
+  const syncBounds = useCallback(() => {
+    const box = new THREE.Box3()
+    let count = 0
+    nodeObjectsRef.current.forEach(group => {
+      box.expandByPoint(group.position)
+      count += 1
+    })
+
+    const sphere = new THREE.Sphere()
+    if (count === 0 || box.isEmpty()) {
+      sphere.center.set(0, 0, 0)
+      sphere.radius = 160
+    } else {
+      box.getBoundingSphere(sphere)
+      sphere.radius = Math.max(sphere.radius, 48)
+    }
+
+    const camera = cameraRef.current
+    const aspect = camera && Number.isFinite(camera.aspect) && camera.aspect > 0 ? camera.aspect : 1
+    const fov = camera?.fov ?? GRAPH_CAMERA.fov
+    const fitDistance = fitDistanceForRadius(sphere.radius, fov, aspect, GRAPH_CAMERA.fitMargin)
+    boundsRef.current.center.copy(sphere.center)
+    boundsRef.current.radius = sphere.radius
+    boundsRef.current.fitDistance = fitDistance
+
+    const controls = orbitControlsRef.current
+    if (!controls) return
+    controls.cursor.copy(sphere.center)
+    controls.maxTargetRadius = sphere.radius + GRAPH_CAMERA.targetPadding
+    controls.minDistance = GRAPH_CAMERA.minDistance
+    controls.maxDistance = Math.max(
+      fitDistance * GRAPH_CAMERA.maxDistanceMultiple,
+      GRAPH_CAMERA.minDistance + 240,
+    )
+  }, [])
+  syncBoundsRef.current = syncBounds
+
+  const startFlight = useCallback((toPos: THREE.Vector3, toTarget: THREE.Vector3, duration = GRAPH_CAMERA.focusMs) => {
+    const camera = cameraRef.current
+    const controls = orbitControlsRef.current
+    if (!camera || !controls) return
+
+    userAdjustedViewRef.current = true
+    const durationMs = prefersReducedMotion() ? 0 : duration
+    settleControls(controls)
+    if (durationMs <= 0) {
+      flightRef.current = null
+      camera.position.copy(toPos)
+      controls.target.copy(toTarget)
+      controls.update()
+      publishZoom(true)
+      return
+    }
+
+    controls.update()
+    flightRef.current = {
+      fromPos: camera.position.clone(),
+      toPos: toPos.clone(),
+      fromTarget: controls.target.clone(),
+      toTarget: toTarget.clone(),
+      start: performance.now(),
+      duration: durationMs,
+    }
+  }, [publishZoom])
+
+  const snapHomeView = useCallback(() => {
+    const camera = cameraRef.current
+    const controls = orbitControlsRef.current
+    if (!camera || !controls) return
+    flightRef.current = null
+    const center = boundsRef.current.center
+    const distance = THREE.MathUtils.clamp(
+      boundsRef.current.fitDistance,
+      controls.minDistance,
+      controls.maxDistance,
+    )
+    camera.position.copy(center).add(HOME_VIEW.clone().multiplyScalar(distance))
+    controls.target.copy(center)
+    settleControls(controls)
+    controls.update()
+    publishZoom(true)
+  }, [publishZoom])
+  snapHomeRef.current = snapHomeView
+
+  const applyAffordances = useCallback((hoveredId: string | null, selectedId: string | null) => {
+    nodeObjectsRef.current.forEach((group, id) => {
+      const node = group.userData.node as GraphNode
+      const selected = id === selectedId
+      const hovered = id === hoveredId
+      group.scale.setScalar(hovered ? 1.16 : selected ? 1.08 : 1)
+
+      const ring = group.userData.ring as THREE.Mesh | undefined
+      if (ring && ring.material instanceof THREE.MeshBasicMaterial) {
+        if (selected) {
+          ring.material.color.setHex(GRAPH_SCENE_VISUALS.outlineVisible)
+          ring.material.opacity = 0.95
+        } else if (hovered) {
+          ring.material.color.setHex(GRAPH_SCENE_VISUALS.hoverRing)
+          ring.material.opacity = 0.95
+        } else {
+          const isOriginal = node.generation === 0
+          ring.material.color.setHex(isOriginal ? GENERATION_COLORS.original : GENERATION_COLORS.expanded)
+          ring.material.opacity = isOriginal ? 0.7 : 0.4
+        }
+      }
+    })
+
+    if (!outlinePassRef.current) return
+    const selectedGroup = selectedId ? nodeObjectsRef.current.get(selectedId) : null
+    outlinePassRef.current.selectedObjects = selectedGroup ? [selectedGroup.userData.mainMesh] : []
+  }, [])
+
+  const pickNode = useCallback((clientX: number, clientY: number): NodePick | null => {
+    const camera = cameraRef.current
+    const canvas = rendererRef.current?.domElement
+    const container = containerRef.current
+    if (!camera || !canvas || !container) return null
+
+    const canvasRect = canvas.getBoundingClientRect()
+    const containerRect = container.getBoundingClientRect()
+    if (canvasRect.width <= 0 || canvasRect.height <= 0) return null
+
+    const pointerX = clientX - canvasRect.left
+    const pointerY = clientY - canvasRect.top
+    const offsetX = canvasRect.left - containerRect.left
+    const offsetY = canvasRect.top - containerRect.top
+    camera.getWorldDirection(_camDir)
+
+    let best: NodePick | null = null
+    let bestDist = Infinity
+    let bestDepth = Infinity
+
+    nodeObjectsRef.current.forEach(group => {
+      _toNode.copy(group.position).sub(camera.position)
+      const depth = _toNode.dot(_camDir)
+      if (depth <= 0) return
+
+      _projected.copy(group.position).project(camera)
+      if (_projected.z < -1 || _projected.z > 1) return
+
+      const sx = (_projected.x * 0.5 + 0.5) * canvasRect.width
+      const sy = (-_projected.y * 0.5 + 0.5) * canvasRect.height
+      const dist = Math.hypot(sx - pointerX, sy - pointerY)
+      const thumb = typeof group.userData.thumbnailSize === 'number'
+        ? group.userData.thumbnailSize
+        : GRAPH_THUMBNAIL_VISUALS.mediumSize
+      const visibleHeight = 2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2) * depth
+      const screenRadius = (thumb / 2) * (canvasRect.height / Math.max(visibleHeight, 1))
+      const hitRadius = Math.max(screenRadius + 8, GRAPH_CAMERA.pickMinPx)
+      if (dist > hitRadius) return
+
+      const closerPointer = dist < bestDist - 4
+      const similarPointerNearer = Math.abs(dist - bestDist) <= 4 && depth < bestDepth
+      if (best && !closerPointer && !similarPointerNearer) return
+
+      bestDist = dist
+      bestDepth = depth
+      best = {
+        node: group.userData.node as GraphNode,
+        x: sx + offsetX,
+        y: sy + offsetY,
+        radius: hitRadius,
+      }
+    })
+
+    return best
+  }, [])
+
+  const focusNode = useCallback((node: GraphNode) => {
+    const camera = cameraRef.current
+    const controls = orbitControlsRef.current
+    if (!camera || !controls) return
+
+    const group = nodeObjectsRef.current.get(node.id)
+    const target = new THREE.Vector3()
+    if (group) target.copy(group.position)
+    else target.set(node.x ?? 0, node.y ?? 0, node.z ?? 0)
+
+    const thumb = typeof group?.userData.thumbnailSize === 'number'
+      ? group.userData.thumbnailSize
+      : GRAPH_THUMBNAIL_VISUALS.mediumSize
+    const distance = THREE.MathUtils.clamp(
+      framedDistance(thumb + 10, camera.fov, GRAPH_CAMERA.nodeFrameFill),
+      controls.minDistance,
+      controls.maxDistance,
+    )
+    const position = target.clone().add(viewOffset(camera, controls.target, distance))
+    startFlight(position, target, GRAPH_CAMERA.focusMs)
+  }, [startFlight])
+  focusNodeRef.current = focusNode
+
+  const resetCamera = useCallback(() => {
+    syncBounds()
+    const controls = orbitControlsRef.current
+    if (!controls) return
+    const center = boundsRef.current.center.clone()
+    const distance = THREE.MathUtils.clamp(
+      boundsRef.current.fitDistance,
+      controls.minDistance,
+      controls.maxDistance,
+    )
+    startFlight(center.clone().add(HOME_VIEW.clone().multiplyScalar(distance)), center, GRAPH_CAMERA.focusMs)
+  }, [startFlight, syncBounds])
+
+  const handleZoom = useCallback((direction: 'in' | 'out') => {
+    const camera = cameraRef.current
+    const controls = orbitControlsRef.current
+    if (!camera || !controls) return
+
+    const factor = direction === 'in' ? 0.78 : 1.28
+    const distance = THREE.MathUtils.clamp(
+      controls.getDistance() * factor,
+      controls.minDistance,
+      controls.maxDistance,
+    )
+    const target = controls.target.clone()
+    startFlight(target.clone().add(viewOffset(camera, target, distance)), target, GRAPH_CAMERA.zoomMs)
+  }, [startFlight])
 
   const createParticleBackground = useCallback((scene: THREE.Scene) => {
     const particleCount = 2000
@@ -231,10 +585,10 @@ export default function Graph3DThreeJS({
     sceneRef.current = scene
 
     const camera = new THREE.PerspectiveCamera(
-      60,
-      canvas.clientWidth / canvas.clientHeight,
-      0.1,
-      15000
+      GRAPH_CAMERA.fov,
+      canvas.clientWidth / Math.max(canvas.clientHeight, 1),
+      GRAPH_CAMERA.near,
+      GRAPH_CAMERA.far,
     )
     camera.position.set(0, 0, 800)
     cameraRef.current = camera
@@ -249,31 +603,46 @@ export default function Graph3DThreeJS({
     renderer.toneMapping = THREE.ACESFilmicToneMapping
     renderer.toneMappingExposure = 1.2
     canvas.appendChild(renderer.domElement)
+    renderer.domElement.style.cursor = 'grab'
     rendererRef.current = renderer
     setGraphInitialized(true)
 
-    // Orbit controls only (FPS navigation removed)
     const controls = new OrbitControls(camera, renderer.domElement)
-    controls.enableDamping = false
-    controls.dampingFactor = 0
-    controls.rotateSpeed = 0.8
-    controls.zoomSpeed = 1.2
-    controls.panSpeed = 0.8
-    controls.minDistance = 50
-    controls.maxDistance = 5000
+    controls.enableDamping = true
+    controls.dampingFactor = GRAPH_CAMERA.dampingFactor
+    controls.rotateSpeed = GRAPH_CAMERA.rotateSpeed
+    controls.zoomSpeed = GRAPH_CAMERA.zoomSpeed
+    controls.panSpeed = GRAPH_CAMERA.panSpeed
+    controls.minDistance = GRAPH_CAMERA.minDistance
+    controls.maxDistance = GRAPH_CAMERA.homeDistance * GRAPH_CAMERA.maxDistanceMultiple
+    controls.zoomToCursor = true
+    controls.screenSpacePanning = true
+    controls.minPolarAngle = GRAPH_CAMERA.polarMargin
+    controls.maxPolarAngle = Math.PI - GRAPH_CAMERA.polarMargin
     controls.enablePan = true
     controls.mouseButtons = {
       LEFT: THREE.MOUSE.ROTATE,
       MIDDLE: THREE.MOUSE.DOLLY,
       RIGHT: THREE.MOUSE.PAN,
     }
-    const handleControlsEnd = () => {
-      canvas.style.cursor = 'grab'
-      const distance = camera.position.distanceTo(controls.target)
-      setZoomLevel(Math.round(Math.max(10, Math.min(200, (800 / distance) * 100))))
+    controls.touches = {
+      ONE: THREE.TOUCH.ROTATE,
+      TWO: THREE.TOUCH.DOLLY_PAN,
     }
-    controls.addEventListener('start', cancelCameraAnimation)
+    const handleControlsStart = () => {
+      userAdjustedViewRef.current = true
+      flightRef.current = null
+      settleControls(controls)
+    }
+    const handleControlsEnd = () => {
+      publishZoomRef.current(true)
+    }
+    const handleControlsChange = () => {
+      publishZoomRef.current(false)
+    }
+    controls.addEventListener('start', handleControlsStart)
     controls.addEventListener('end', handleControlsEnd)
+    controls.addEventListener('change', handleControlsChange)
     orbitControlsRef.current = controls
 
     createParticleBackground(scene)
@@ -322,25 +691,37 @@ export default function Graph3DThreeJS({
     const handleResize = () => {
       if (!canvas || !camera || !renderer || !composer) return
 
-      const width = canvas.clientWidth
-      const height = canvas.clientHeight
-
-      camera.aspect = width / height
-      camera.updateProjectionMatrix()
-      renderer.setSize(width, height)
-      composer.setSize(width, height)
+      const width = Math.max(canvas.clientWidth, 1)
+      const height = Math.max(canvas.clientHeight, 1)
+      const pixelRatio = renderer.getPixelRatio()
+      const nextWidth = Math.floor(width * pixelRatio)
+      const nextHeight = Math.floor(height * pixelRatio)
+      if (renderer.domElement.width !== nextWidth || renderer.domElement.height !== nextHeight) {
+        camera.aspect = width / height
+        camera.updateProjectionMatrix()
+        renderer.setSize(width, height)
+        composer.setSize(width, height)
+      }
+      syncBoundsRef.current()
+      if (!userAdjustedViewRef.current && focusTokenRef.current === 0) {
+        snapHomeRef.current()
+      }
     }
     window.addEventListener('resize', handleResize)
+    const resizeObserver = new ResizeObserver(() => handleResize())
+    resizeObserver.observe(canvas)
 
     return () => {
       window.removeEventListener('resize', handleResize)
+      resizeObserver.disconnect()
       if (animationIdRef.current) {
         cancelAnimationFrame(animationIdRef.current)
         animationIdRef.current = null
       }
-      cancelCameraAnimation()
-      controls.removeEventListener('start', cancelCameraAnimation)
+      flightRef.current = null
+      controls.removeEventListener('start', handleControlsStart)
       controls.removeEventListener('end', handleControlsEnd)
+      controls.removeEventListener('change', handleControlsChange)
       controls.dispose()
       if (renderer && canvas && renderer.domElement.parentNode === canvas) {
         canvas.removeChild(renderer.domElement)
@@ -354,7 +735,7 @@ export default function Graph3DThreeJS({
       orbitControlsRef.current = null
       particleSystemRef.current = null
     }
-  }, [cancelCameraAnimation, createParticleBackground])
+  }, [createParticleBackground])
 
   // Run force simulation
   useEffect(() => {
@@ -423,7 +804,7 @@ export default function Graph3DThreeJS({
       const material = new THREE.MeshBasicMaterial({
         map: texture,
         side: THREE.DoubleSide,
-        color: 0xffffff,
+        color: palette.textureWhite,
         fog: false,
         transparent: true,
         depthWrite: false,
@@ -469,12 +850,27 @@ export default function Graph3DThreeJS({
       }
 
       nodeGroup.position.set(node.x || 0, node.y || 0, node.z || 0)
-      nodeGroup.userData = { node, mainMesh: mesh, ring, preservedRing }
+      nodeGroup.userData = { node, mainMesh: mesh, ring, preservedRing, thumbnailSize }
 
       sceneRef.current!.add(nodeGroup)
       nodeObjectsRef.current.set(node.id, nodeGroup)
     })
-  }, [graphData.nodes, preservedIds])
+
+    syncBounds()
+    const layoutKey = graphData.nodes.map(node => node.id).join('\n')
+    if (layoutKeyRef.current !== layoutKey) {
+      layoutKeyRef.current = layoutKey
+      if (!userAdjustedViewRef.current && focusTokenRef.current === 0) {
+        snapHomeView()
+      }
+    }
+
+    if (hoveredNodeRef.current && !nodeObjectsRef.current.has(hoveredNodeRef.current.id)) {
+      hoveredNodeRef.current = null
+      setHoveredNode(null)
+      setHoverAnchor(null)
+    }
+  }, [graphData.nodes, preservedIds, snapHomeView, syncBounds])
 
   // Render edges with opacity/thickness based on similarity
   useEffect(() => {
@@ -537,171 +933,116 @@ export default function Graph3DThreeJS({
     })
   }, [graphData.links, graphData.nodes])
 
-  // Update selection highlight
   useEffect(() => {
-    if (!outlinePassRef.current) return
+    applyAffordances(hoveredNodeRef.current?.id ?? null, selectedNodeId)
+  }, [applyAffordances, graphData.nodes, selectedNodeId])
 
-    nodeObjectsRef.current.forEach(group => {
-      const node = group.userData.node as GraphNode
-      const ring = group.userData.ring as THREE.Mesh
-      if (ring && ring.material instanceof THREE.MeshBasicMaterial) {
-        const isOriginal = node.generation === 0
-        ring.material.color.setHex(isOriginal ? GENERATION_COLORS.original : GENERATION_COLORS.expanded)
-        ring.material.opacity = isOriginal ? 0.7 : 0.4
-      }
-    })
-
-    const selectedGroup = selectedNodeId ? nodeObjectsRef.current.get(selectedNodeId) : null
-    if (selectedGroup) {
-      outlinePassRef.current.selectedObjects = [selectedGroup.userData.mainMesh]
-      
-      // Highlight ring for selected node
-      const ring = selectedGroup.userData.ring as THREE.Mesh
-      if (ring && ring.material instanceof THREE.MeshBasicMaterial) {
-        ring.material.color.setHex(GRAPH_SCENE_VISUALS.outlineVisible)
-        ring.material.opacity = 0.9
-      }
-    } else {
-      outlinePassRef.current.selectedObjects = []
-    }
-  }, [graphData.nodes, selectedNodeId])
-
-  // Mouse interaction handlers (FPS navigation removed)
   useEffect(() => {
-    if (!mountRef.current) return
+    const canvas = rendererRef.current?.domElement ?? mountRef.current
+    if (!canvas) return
 
-    const canvas = mountRef.current
-
-    const onMouseClick = (event: MouseEvent) => {
-      if (!cameraRef.current || loading) return
-
-      const rect = canvas.getBoundingClientRect()
-      mouseRef.current.x = ((event.clientX - rect.left) / rect.width) * 2 - 1
-      mouseRef.current.y = -((event.clientY - rect.top) / rect.height) * 2 + 1
-
-      raycasterRef.current.setFromCamera(mouseRef.current, cameraRef.current)
-      const intersects = raycasterRef.current.intersectObjects(
-        Array.from(nodeObjectsRef.current.values()).map(group => group.userData.mainMesh)
-      )
-
-      if (intersects.length > 0) {
-        const nodeGroup = Array.from(nodeObjectsRef.current.values()).find(
-          group => group.userData.mainMesh === intersects[0].object
-        )
-        if (nodeGroup) {
-          onNodeSelect(nodeGroup.userData.node.id)
-          onNodeClick?.(nodeGroup.userData.node)
-        }
-      }
-    }
-
-    const onMouseMoveHover = (event: MouseEvent) => {
-      if (!cameraRef.current) return
-
-      if (loading) {
-        clearHover()
-        return
-      }
-
-      const rect = canvas.getBoundingClientRect()
-      mouseRef.current.x = ((event.clientX - rect.left) / rect.width) * 2 - 1
-      mouseRef.current.y = -((event.clientY - rect.top) / rect.height) * 2 + 1
-
-      setHoverPos({ x: event.clientX - rect.left, y: event.clientY - rect.top })
-
-      raycasterRef.current.setFromCamera(mouseRef.current, cameraRef.current)
-      const intersects = raycasterRef.current.intersectObjects(
-        Array.from(nodeObjectsRef.current.values()).map(group => group.userData.mainMesh)
-      )
-
-      // Reset all node styles
-      nodeObjectsRef.current.forEach(group => {
-        group.scale.setScalar(1.0)
-        const node = group.userData.node as GraphNode
-        const ring = group.userData.ring as THREE.Mesh
-        if (ring && ring.material instanceof THREE.MeshBasicMaterial) {
-          if (node.id === selectedNodeId) {
-            ring.material.color.setHex(GRAPH_SCENE_VISUALS.outlineVisible)
-            ring.material.opacity = 0.9
-          } else {
-            const isOriginal = node.generation === 0
-            ring.material.color.setHex(isOriginal ? GENERATION_COLORS.original : GENERATION_COLORS.expanded)
-            ring.material.opacity = isOriginal ? 0.7 : 0.4
-          }
-        }
-      })
-
-      if (intersects.length > 0) {
-        const nodeGroup = Array.from(nodeObjectsRef.current.values()).find(
-          group => group.userData.mainMesh === intersects[0].object
-        )
-
-        if (nodeGroup) {
-          hoveredNodeRef.current = nodeGroup.userData.node
-          setHoveredNode(nodeGroup.userData.node)
-          nodeGroup.scale.setScalar(1.2)
-          
-          const ring = nodeGroup.userData.ring as THREE.Mesh
-          if (ring && ring.material instanceof THREE.MeshBasicMaterial) {
-            ring.material.color.setHex(GRAPH_SCENE_VISUALS.outlineVisible)
-            ring.material.opacity = 0.9
-          }
-          
-          canvas.style.cursor = 'pointer'
-        } else {
-          clearHover()
-        }
-      } else {
-        clearHover()
-      }
+    const paintCursor = (cursor: string) => {
+      canvas.style.cursor = cursor
+      if (mountRef.current) mountRef.current.style.cursor = cursor
     }
 
     const clearHover = () => {
+      if (!hoveredNodeRef.current) return
       hoveredNodeRef.current = null
       setHoveredNode(null)
-      canvas.style.cursor = 'grab'
+      setHoverAnchor(null)
+      applyAffordances(null, selectedNodeId)
     }
 
-    const onWheel = () => {
-      if (cameraRef.current) {
-        const distance = cameraRef.current.position.length()
-        const newZoom = Math.round(Math.max(10, Math.min(200, (800 / distance) * 100)))
-        setZoomLevel(newZoom)
+    const onPointerDown = (event: PointerEvent) => {
+      const gesture = gestureRef.current
+      gesture.ids.add(event.pointerId)
+      if (gesture.ids.size > 1) gesture.multi = true
+      if (gesture.ids.size === 1) {
+        gesture.x = event.clientX
+        gesture.y = event.clientY
+        gesture.multi = false
       }
+      clearHover()
+      paintCursor('grabbing')
+      containerRef.current?.focus({ preventScroll: true })
     }
 
-    const onPointerDown = () => {
-      cancelCameraAnimation()
-      canvas.style.cursor = 'grabbing'
+    const onPointerMove = (event: PointerEvent) => {
+      const gesture = gestureRef.current
+      if (gesture.ids.size > 0) {
+        paintCursor('grabbing')
+        return
+      }
+
+      if (loading) {
+        clearHover()
+        paintCursor('progress')
+        return
+      }
+
+      const hit = pickNode(event.clientX, event.clientY)
+      if (!hit) {
+        clearHover()
+        paintCursor('grab')
+        return
+      }
+
+      paintCursor('pointer')
+      if (hoveredNodeRef.current?.id === hit.node.id) return
+      hoveredNodeRef.current = hit.node
+      setHoveredNode(hit.node)
+      setHoverAnchor({ x: hit.x, y: hit.y, radius: hit.radius })
+      applyAffordances(hit.node.id, selectedNodeId)
     }
 
-    const onPointerUp = () => {
-      canvas.style.cursor = hoveredNodeRef.current ? 'pointer' : 'grab'
+    const endGesture = (event: PointerEvent, allowSelect: boolean) => {
+      const gesture = gestureRef.current
+      gesture.ids.delete(event.pointerId)
+      if (gesture.ids.size > 0) return
+
+      const travel = Math.hypot(event.clientX - gesture.x, event.clientY - gesture.y)
+      const tap = allowSelect
+        && !gesture.multi
+        && event.button === 0
+        && travel <= GRAPH_CAMERA.dragSlopPx
+      paintCursor(loading ? 'progress' : 'grab')
+      if (!tap || loading) return
+
+      const hit = pickNode(event.clientX, event.clientY)
+      if (hit) {
+        onNodeSelect(hit.node.id)
+        onNodeClick?.(hit.node)
+        return
+      }
+      if (selectedNodeId && travel <= GRAPH_CAMERA.clearSlopPx) onNodeSelect('')
     }
+
+    const onPointerUp = (event: PointerEvent) => endGesture(event, true)
+    const onPointerCancel = (event: PointerEvent) => endGesture(event, false)
 
     const onPointerLeave = () => {
+      if (gestureRef.current.ids.size > 0) return
       clearHover()
-      canvas.style.cursor = 'grab'
+      paintCursor(loading ? 'progress' : 'grab')
     }
 
-    canvas.addEventListener('click', onMouseClick)
-    canvas.addEventListener('mousemove', onMouseMoveHover)
-    canvas.addEventListener('wheel', onWheel)
+    paintCursor(loading ? 'progress' : 'grab')
     canvas.addEventListener('pointerdown', onPointerDown)
-    window.addEventListener('pointerup', onPointerUp)
+    canvas.addEventListener('pointermove', onPointerMove)
+    canvas.addEventListener('pointerup', onPointerUp)
+    canvas.addEventListener('pointercancel', onPointerCancel)
     canvas.addEventListener('pointerleave', onPointerLeave)
 
     return () => {
-      canvas.removeEventListener('click', onMouseClick)
-      canvas.removeEventListener('mousemove', onMouseMoveHover)
-      canvas.removeEventListener('wheel', onWheel)
       canvas.removeEventListener('pointerdown', onPointerDown)
-      window.removeEventListener('pointerup', onPointerUp)
+      canvas.removeEventListener('pointermove', onPointerMove)
+      canvas.removeEventListener('pointerup', onPointerUp)
+      canvas.removeEventListener('pointercancel', onPointerCancel)
       canvas.removeEventListener('pointerleave', onPointerLeave)
     }
-  }, [cancelCameraAnimation, loading, onNodeClick, onNodeSelect, selectedNodeId])
+  }, [applyAffordances, graphInitialized, loading, onNodeClick, onNodeSelect, pickNode, selectedNodeId])
 
-  // Animation loop (FPS navigation removed)
   useEffect(() => {
     if (!rendererRef.current || !sceneRef.current || !cameraRef.current) return
 
@@ -710,22 +1051,31 @@ export default function Graph3DThreeJS({
 
       animationIdRef.current = requestAnimationFrame(animate)
 
-      if (orbitControlsRef.current) {
-        orbitControlsRef.current.update()
+      const controls = orbitControlsRef.current
+      const flight = flightRef.current
+      if (flight && controls) {
+        const progress = Math.min((performance.now() - flight.start) / flight.duration, 1)
+        const eased = easeOutCubic(progress)
+        cameraRef.current.position.lerpVectors(flight.fromPos, flight.toPos, eased)
+        controls.target.lerpVectors(flight.fromTarget, flight.toTarget, eased)
+        settleControls(controls)
+        controls.update()
+        if (progress >= 1) {
+          flightRef.current = null
+          publishZoomRef.current(true)
+        }
+      } else {
+        controls?.update()
       }
 
-      // Billboard effect for nodes
       nodeObjectsRef.current.forEach(obj => {
-        if (cameraRef.current) {
-          obj.userData.mainMesh.lookAt(cameraRef.current.position)
-          obj.userData.ring.lookAt(cameraRef.current.position)
-          obj.userData.preservedRing?.lookAt(cameraRef.current.position)
-        }
+        if (!cameraRef.current) return
+        obj.userData.mainMesh.lookAt(cameraRef.current.position)
+        obj.userData.ring.lookAt(cameraRef.current.position)
+        obj.userData.preservedRing?.lookAt(cameraRef.current.position)
       })
 
-      if (composerRef.current) {
-        composerRef.current.render()
-      }
+      composerRef.current?.render()
     }
 
     animate()
@@ -736,65 +1086,6 @@ export default function Graph3DThreeJS({
       }
     }
   }, [])
-
-  const resetCamera = useCallback(() => {
-    cancelCameraAnimation()
-    if (cameraRef.current && orbitControlsRef.current) {
-      const startPos = cameraRef.current.position.clone()
-      const endPos = new THREE.Vector3(0, 0, 800)
-      const duration = 800
-      const startTime = Date.now()
-
-      const animateReset = () => {
-        const elapsed = Date.now() - startTime
-        const progress = Math.min(elapsed / duration, 1)
-        const eased = 1 - Math.pow(1 - progress, 3)
-
-        cameraRef.current!.position.lerpVectors(startPos, endPos, eased)
-        orbitControlsRef.current!.target.set(0, 0, 0)
-
-        if (progress < 1) {
-          cameraAnimationIdRef.current = requestAnimationFrame(animateReset)
-        } else {
-          orbitControlsRef.current!.update()
-          cameraAnimationIdRef.current = null
-          setZoomLevel(100)
-        }
-      }
-      animateReset()
-    }
-  }, [cancelCameraAnimation])
-
-  const focusNode = useCallback((node: GraphNode) => {
-    cancelCameraAnimation()
-    if (cameraRef.current && orbitControlsRef.current && node.x !== undefined && node.y !== undefined) {
-      const targetPosition = new THREE.Vector3(node.x, node.y, node.z || 0)
-      const offset = new THREE.Vector3(80, 80, 120)
-      const newPosition = targetPosition.clone().add(offset)
-
-      const startPosition = cameraRef.current.position.clone()
-      const startTarget = orbitControlsRef.current.target.clone()
-      const duration = 1200
-      const startTime = Date.now()
-
-      const animateCamera = () => {
-        const elapsed = Date.now() - startTime
-        const progress = Math.min(elapsed / duration, 1)
-        const eased = 1 - Math.pow(1 - progress, 4)
-
-        cameraRef.current!.position.lerpVectors(startPosition, newPosition, eased)
-        orbitControlsRef.current!.target.lerpVectors(startTarget, targetPosition, eased)
-
-        if (progress < 1) {
-          cameraAnimationIdRef.current = requestAnimationFrame(animateCamera)
-        } else {
-          orbitControlsRef.current!.update()
-          cameraAnimationIdRef.current = null
-        }
-      }
-      animateCamera()
-    }
-  }, [cancelCameraAnimation])
 
   const spreadOutNodes = useCallback(() => {
     graphData.nodes.forEach((node, index) => {
@@ -822,51 +1113,72 @@ export default function Graph3DThreeJS({
           new THREE.Vector3(targetNode.x || 0, targetNode.y || 0, targetNode.z || 0)
         )
 
+        const tubeRadius = line.geometry instanceof THREE.TubeGeometry
+          ? line.geometry.parameters.radius
+          : GRAPH_EDGE_VISUALS.mediumRadius
         line.geometry.dispose()
-        line.geometry = new THREE.TubeGeometry(curve, 4, 0.5, 6, false)
+        line.geometry = new THREE.TubeGeometry(curve, 4, tubeRadius, 6, false)
       }
     })
-  }, [graphData.nodes])
 
-  const handleZoom = useCallback((direction: 'in' | 'out') => {
-    cancelCameraAnimation()
-    if (!cameraRef.current || !orbitControlsRef.current) return
+    syncBounds()
+    const controls = orbitControlsRef.current
+    if (!controls || graphData.nodes.length === 0) return
+    const center = boundsRef.current.center.clone()
+    const distance = THREE.MathUtils.clamp(
+      boundsRef.current.fitDistance,
+      controls.minDistance,
+      controls.maxDistance,
+    )
+    startFlight(center.clone().add(HOME_VIEW.clone().multiplyScalar(distance)), center, GRAPH_CAMERA.focusMs)
+  }, [graphData.nodes, startFlight, syncBounds])
 
-    const factor = direction === 'in' ? 0.8 : 1.25
-    const currentDistance = cameraRef.current.position.distanceTo(orbitControlsRef.current.target)
-    const newDistance = Math.max(50, Math.min(5000, currentDistance * factor))
-
-    const direction3D = cameraRef.current.position.clone().sub(orbitControlsRef.current.target).normalize()
-    const newPosition = orbitControlsRef.current.target.clone().add(direction3D.multiplyScalar(newDistance))
-
-    const startPos = cameraRef.current.position.clone()
-    const duration = 300
-    const startTime = Date.now()
-
-    const animateZoom = () => {
-      const elapsed = Date.now() - startTime
-      const progress = Math.min(elapsed / duration, 1)
-      const eased = 1 - Math.pow(1 - progress, 2)
-
-      cameraRef.current!.position.lerpVectors(startPos, newPosition, eased)
-
-      if (progress < 1) {
-        cameraAnimationIdRef.current = requestAnimationFrame(animateZoom)
-      } else {
-        orbitControlsRef.current!.update()
-        cameraAnimationIdRef.current = null
-        setZoomLevel(Math.round((800 / newDistance) * 100))
-      }
-    }
-    animateZoom()
-  }, [cancelCameraAnimation])
-
-  // Get selected node for display in controls panel
   const selectedNode = useMemo(() => {
-    return selectedNodeId ? nodes.find(n => n.id === selectedNodeId) : null
+    if (!selectedNodeId) return null
+    return nodes.find(n => n.id === selectedNodeId) ?? null
   }, [selectedNodeId, nodes])
 
   const preservedSelected = selectedNodeId ? preservedIds.has(selectedNodeId) : false
+  focusTargetRef.current = selectedNode
+
+  useLayoutEffect(() => {
+    const element = containerRef.current
+    if (!element) return
+
+    const applySpace = () => {
+      const width = element.clientWidth
+      const height = element.clientHeight
+      const next = height <= 420 ? 'minimal' : (width <= 480 || height <= 640) ? 'tight' : 'full'
+      setSpace(prev => (prev === next ? prev : next))
+    }
+
+    applySpace()
+    const observer = new ResizeObserver(applySpace)
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [])
+
+  useLayoutEffect(() => {
+    const container = containerRef.current
+    const tip = tooltipRef.current
+    if (!hoveredNode || !hoverAnchor || !container || !tip) return
+    const next = placeTooltip(
+      hoverAnchor.x,
+      hoverAnchor.y,
+      hoverAnchor.radius,
+      tip.offsetWidth,
+      tip.offsetHeight,
+      container.clientWidth,
+      container.clientHeight,
+    )
+    setTooltipPos(prev => (prev.left === next.left && prev.top === next.top ? prev : next))
+  }, [hoverAnchor, hoveredNode, space])
+
+  useEffect(() => {
+    if (!focusToken || !graphInitialized) return
+    const node = focusTargetRef.current
+    if (node) focusNodeRef.current(node)
+  }, [focusToken, graphInitialized])
   const graphAccessibleStatus = statusText
     ?? (loading
       ? 'Graph is updating while similar images load'
@@ -876,23 +1188,40 @@ export default function Graph3DThreeJS({
 
   return (
     <div
+      ref={containerRef}
       className={`graph3d-container ${loading ? 'loading' : ''}`}
+      data-space={space}
       role="region"
+      tabIndex={-1}
       aria-label="3D similarity graph"
       aria-busy={loading}
       aria-describedby="graph3d-status"
+      aria-keyshortcuts="Escape"
+      onKeyDown={event => {
+        if (event.key !== 'Escape' || !selectedNodeId) return
+        const target = event.target
+        if (target instanceof HTMLElement && target.closest('input, textarea, select, [contenteditable="true"]')) return
+        event.preventDefault()
+        onNodeSelect('')
+      }}
     >
       <div id="graph3d-status" className="sr-only" role="status" aria-live="polite">
         {graphAccessibleStatus}
         {preservedSelected ? ' Selected node is shown because selected despite the current threshold.' : ''}
       </div>
+      <div className="sr-only">
+        Drag to rotate. Shift+drag, right-drag, or a two-finger drag pans. Scroll or pinch zooms toward the pointer.
+        {selectedNode ? ' Escape or a click on empty space clears the selection.' : ''}
+      </div>
 
       <div ref={mountRef} className="graph3d-canvas" />
 
       <button
+        type="button"
         className="toggle-controls-btn"
         onClick={() => setShowControls(!showControls)}
-        title={showControls ? 'Hide controls' : 'Show controls'}
+        aria-expanded={showControls}
+        aria-label={showControls ? 'Hide graph controls' : 'Show graph controls'}
       >
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
           {showControls ? (
@@ -904,126 +1233,128 @@ export default function Graph3DThreeJS({
       </button>
 
       {showControls && (
-        <div className="graph3d-controls">
-          <div className="controls-header">
-            <div className="graph3d-stats">
-              <div className="stat-item">
-                <span className="stat-value">{graphData.nodes.length}</span>
-                <span className="stat-label">Nodes</span>
-              </div>
-              <div className="stat-divider" />
-              <div className="stat-item">
-                <span className="stat-value">{graphData.links.length}</span>
-                <span className="stat-label">Edges</span>
-              </div>
+        <div className="graph3d-controls graph-dock">
+          <div className="graph3d-stats">
+            <div className="stat-item">
+              <span className="stat-value">{graphData.nodes.length}</span>
+              <span className="stat-label">Nodes</span>
+            </div>
+            <div className="stat-divider" />
+            <div className="stat-item">
+              <span className="stat-value">{graphData.links.length}</span>
+              <span className="stat-label">Edges</span>
             </div>
           </div>
 
-          {/* FPS navigation toggle removed */}
-
-          <div className="controls-section">
-            <div className="section-label">View Controls</div>
-            <div className="graph3d-actions">
-              <button className="btn-3d" type="button" onClick={resetCamera} disabled={!graphInitialized || loading} title="Reset view">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                  <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
-                </svg>
-              </button>
-              <button className="btn-3d" type="button" onClick={spreadOutNodes} disabled={!graphInitialized || loading || graphData.nodes.length === 0} title="Spread nodes">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                  <path d="M8 3v3a2 2 0 0 1-2 2H3m18 0h-3a2 2 0 0 1-2-2V3m0 18v-3a2 2 0 0 1 2-2h3M3 16h3a2 2 0 0 1 2 2v3" />
-                </svg>
-              </button>
-            </div>
+          <div className="graph3d-actions">
+            <button className="btn-3d" type="button" onClick={resetCamera} disabled={!graphInitialized || loading} aria-label="Reset view">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+                <path d="M21 3v6h-6" />
+              </svg>
+            </button>
+            <button className="btn-3d" type="button" onClick={spreadOutNodes} disabled={!graphInitialized || loading || graphData.nodes.length === 0} aria-label="Spread nodes">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <path d="M8 3v3a2 2 0 0 1-2 2H3m18 0h-3a2 2 0 0 1-2-2V3m0 18v-3a2 2 0 0 1 2-2h3M3 16h3a2 2 0 0 1 2 2v3" />
+              </svg>
+            </button>
           </div>
 
-          <div className="controls-section">
-            <div className="section-label">Zoom</div>
-            <div className="zoom-controls">
-              <button className="zoom-btn" type="button" onClick={() => handleZoom('out')} disabled={!graphInitialized || loading} title="Zoom out">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                  <circle cx="11" cy="11" r="8" />
-                  <path d="M21 21l-4.35-4.35M8 11h6" />
-                </svg>
-              </button>
-              <div className="zoom-indicator">
-                <div className="zoom-bar">
-                  <div
-                    className="zoom-fill"
-                    style={{ width: `${Math.min(100, Math.max(0, zoomLevel))}%` }}
-                  />
-                </div>
-                <span className="zoom-value">{zoomLevel}%</span>
+          <div className="zoom-controls">
+            <button className="zoom-btn" type="button" onClick={() => handleZoom('out')} disabled={!graphInitialized || loading} aria-label="Zoom out">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <circle cx="11" cy="11" r="8" />
+                <path d="M21 21l-4.35-4.35M8 11h6" />
+              </svg>
+            </button>
+            <div className="zoom-indicator">
+              <div className="zoom-bar">
+                <div
+                  className="zoom-fill"
+                  style={{ width: `${Math.min(100, Math.max(0, zoomLevel))}%` }}
+                />
               </div>
-              <button className="zoom-btn" type="button" onClick={() => handleZoom('in')} disabled={!graphInitialized || loading} title="Zoom in">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                  <circle cx="11" cy="11" r="8" />
-                  <path d="M21 21l-4.35-4.35M11 8v6M8 11h6" />
-                </svg>
-              </button>
+              <span className="zoom-value">{zoomLevel}%</span>
             </div>
+            <button className="zoom-btn" type="button" onClick={() => handleZoom('in')} disabled={!graphInitialized || loading} aria-label="Zoom in">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <circle cx="11" cy="11" r="8" />
+                <path d="M21 21l-4.35-4.35M11 8v6M8 11h6" />
+              </svg>
+            </button>
           </div>
 
-          {/* Selected node panel */}
           {selectedNode && (
-            <div className="selected-node-panel">
-              <div className="section-label">Selected</div>
-              <div className="selected-node-content">
-                <img src={selectedNode.img} alt={selectedNode.query} />
-                <div className="selected-node-info">
-                  <p className="selected-node-query">{selectedNode.query}</p>
-                  <div className="selected-node-score">
-                    Similarity: {selectedNode.querySimilarity.toFixed(2)}
-                  </div>
-                  {preservedIds.has(selectedNode.id) && (
-                    <div
-                      className="selected-node-preserved"
-                      role="status"
-                      aria-label="Shown because selected despite current threshold"
-                    >
-                      ⊙ Shown because selected
-                    </div>
-                  )}
-                  <button className="fly-to-btn" type="button" onClick={() => focusNode(selectedNode)} disabled={!graphInitialized || loading}>
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                      <path d="M5 12h14M12 5l7 7-7 7" />
-                    </svg>
-                    Focus
-                  </button>
-                </div>
-              </div>
-            </div>
+            <button
+              className="fly-to-btn"
+              type="button"
+              onClick={() => focusNode(selectedNode)}
+              disabled={!graphInitialized || loading}
+            >
+              Focus selected
+            </button>
+          )}
+          {preservedSelected && (
+            <span className="dock-preserved">Shown because selected</span>
           )}
         </div>
       )}
 
-      {/* Navigation help - simplified (FPS removed) */}
-      <div className="navigation-help">
-        <div className="help-row">
-          <kbd>LMB</kbd>
-          <span>Rotate</span>
+      <div className="graph-hud">
+        <div className="graph-legend" aria-label="Node colors">
+          <span title="Original results">
+            <i className="legend-swatch original" aria-hidden="true" />
+            <span className="legend-label">Original</span>
+          </span>
+          <span title="Expanded results">
+            <i className="legend-swatch expanded" aria-hidden="true" />
+            <span className="legend-label">Expanded</span>
+          </span>
+          <span title="Shown because selected">
+            <i className="legend-swatch preserved" aria-hidden="true" />
+            <span className="legend-label">Kept</span>
+          </span>
         </div>
-        <div className="help-row">
-          <kbd>RMB</kbd>
-          <span>Pan</span>
-        </div>
-        <div className="help-row">
-          <kbd>Scroll</kbd>
-          <span>Zoom</span>
+        <div className="navigation-help">
+          <div className="help-row">
+            <kbd>Drag</kbd>
+            <span>Rotate</span>
+          </div>
+          <div className="help-row" title="Shift+drag, right-drag, or two-finger drag">
+            <kbd>Shift</kbd>
+            <kbd>RMB</kbd>
+            <span>Pan</span>
+          </div>
+          <div className="help-row">
+            <kbd>Scroll</kbd>
+            <span>Zoom</span>
+          </div>
+          {selectedNode && (
+            <div className="help-row" title="Click empty space or press Escape">
+              <kbd>Esc</kbd>
+              <span>Clear</span>
+            </div>
+          )}
         </div>
       </div>
 
-      {/* Node tooltip on hover */}
       {hoveredNode && (
         <div
+          ref={tooltipRef}
           className="node-tooltip"
           style={{
-            top: Math.min(hoverPos.y + 15, window.innerHeight - 280),
-            left: Math.min(hoverPos.x + 15, window.innerWidth - 260),
+            top: tooltipPos.top,
+            left: tooltipPos.left,
           }}
         >
           <div className="tooltip-image-container">
-            <img src={hoveredNode.img} alt={hoveredNode.query} />
+            <img
+              src={hoveredNode.img}
+              alt={hoveredNode.query}
+              onLoad={() => {
+                setHoverAnchor(prev => (prev ? { ...prev } : prev))
+              }}
+            />
           </div>
           <div className="tooltip-body">
             <p className="tooltip-query">{hoveredNode.query}</p>

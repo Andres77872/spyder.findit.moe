@@ -33,8 +33,10 @@ export default function ViewToggle({ viewMode, onViewModeChange }: ViewTogglePro
         title="Hybrid view (list + graph)"
       >
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-          <rect x="3" y="3" width="7" height="18" rx="1" />
-          <rect x="14" y="3" width="7" height="18" rx="1" />
+          <path d="M4 7h8M4 12h8M4 17h8" />
+          <circle cx="17" cy="8" r="2" />
+          <circle cx="19" cy="16" r="2" />
+          <path d="M17 10v4" />
         </svg>
         <span>Hybrid</span>
       </button>

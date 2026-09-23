@@ -5,11 +5,13 @@ import './ResultList.css'
 
 interface ResultListProps {
   items: ResultItem[]
-  links: GraphLink[]      // Graph links for avg similarity
+  links: GraphLink[]
   selectedId: string | null
   preservedIds?: Set<string>
   threshold: number
   sortBy: SortBy
+  emptyReason?: 'awaiting' | 'empty' | 'filtered' | 'loading'
+  emptyDetail?: string | null
   onSelect: (id: string) => void
   onSortChange: (sortBy: SortBy) => void
 }
@@ -21,6 +23,8 @@ export default function ResultList({
   preservedIds = new Set<string>(),
   threshold,
   sortBy,
+  emptyReason = 'filtered',
+  emptyDetail,
   onSelect,
   onSortChange,
 }: ResultListProps) {
@@ -87,7 +91,7 @@ export default function ResultList({
   const virtualizer = useVirtualizer({
     count: sortedItems.length,
     getScrollElement: () => parentRef.current,
-    estimateSize: () => 72, // Estimated row height
+    estimateSize: () => 96,
     overscan: 5, // Render 5 extra items outside viewport
   })
 
@@ -191,39 +195,37 @@ export default function ResultList({
   
   return (
     <div className="result-list-container">
-      {/* Header with sort controls */}
       <div className="result-list-header">
         <div className="result-count">
           <span className="count-value">{items.length}</span>
           <span className="count-label">results</span>
         </div>
         <div className="sort-control">
-          <label htmlFor="sort-select" className="sort-label">Sort by:</label>
+          <label htmlFor="sort-select" className="sort-label">Sort</label>
           <select
             id="sort-select"
             className="sort-select"
             value={sortBy}
             onChange={(e) => onSortChange(e.target.value as SortBy)}
           >
-            <option value="querySimilarity-desc">Similarity (high)</option>
-            <option value="querySimilarity-asc">Similarity (low)</option>
-            <option value="avgSimilarity">Avg similarity</option>
+            <option value="querySimilarity-desc">Highest match</option>
+            <option value="querySimilarity-asc">Lowest match</option>
+            <option value="avgSimilarity">Avg. similarity</option>
             <option value="sourcePool">Source</option>
           </select>
         </div>
       </div>
       
-      {/* Threshold display */}
-      <div className="threshold-display">
-        Threshold: <span className="threshold-value">{threshold.toFixed(2)}</span>
-      </div>
-      
       {/* Virtualized list */}
+      <p id="result-list-threshold" className="sr-only">
+        Similarity threshold {threshold.toFixed(2)}
+      </p>
       <div
         ref={parentRef}
         className="result-list"
         role="list"
         aria-label="Search results"
+        aria-describedby="result-list-threshold"
         tabIndex={0}
       >
         <div
@@ -269,24 +271,35 @@ export default function ResultList({
                   )}
                 </div>
                 <div className="result-item-content">
-                  <p className="result-item-query">{item.query}</p>
-                  {isPreserved && (
+                  <div className="result-item-topline">
+                    <p className="result-item-query">{item.query}</p>
+                    <span className="score-value query-score">{item.querySimilarity.toFixed(2)}</span>
+                  </div>
+                  <div
+                    className="meter result-meter"
+                    aria-hidden="true"
+                  >
                     <span
-                      className="preserved-threshold-indicator"
-                      aria-label="Shown because selected despite current threshold"
-                    >
-                      ⊙ {preservedText}
-                    </span>
-                  )}
-                  <div className="result-item-scores">
-                    <span className="score query-score">
-                      <span className="score-label">Query:</span>
-                      <span className="score-value">{item.querySimilarity.toFixed(2)}</span>
-                    </span>
+                      className="meter-fill"
+                      style={{ width: `${Math.round(item.querySimilarity * 100)}%` }}
+                    />
+                  </div>
+                  <div className="result-item-meta">
+                    {item.sourcePool && item.sourcePool !== 'unknown' && (
+                      <span className="ui-chip result-source">{item.sourcePool}</span>
+                    )}
                     <span className="score avg-score">
-                      <span className="score-label">Avg:</span>
+                      <span className="score-label">Avg</span>
                       <span className="score-value">{avgSim.toFixed(2)}</span>
                     </span>
+                    {isPreserved && (
+                      <span
+                        className="preserved-threshold-indicator"
+                        aria-label="Shown because selected despite current threshold"
+                      >
+                        {preservedText}
+                      </span>
+                    )}
                   </div>
                 </div>
               </div>
@@ -297,8 +310,24 @@ export default function ResultList({
         {/* Empty state */}
         {sortedItems.length === 0 && (
           <div className="result-list-empty">
-            <p>No results match the current threshold.</p>
-            <p className="hint">Try lowering the similarity threshold.</p>
+            <h3>
+              {emptyReason === 'loading'
+                ? (emptyDetail || 'Searching for similar images')
+                : emptyReason === 'awaiting'
+                  ? 'Results land here'
+                  : emptyReason === 'empty'
+                    ? 'No similar images came back'
+                    : 'Every match is outside this threshold'}
+            </h3>
+            <p className="hint">
+              {emptyReason === 'loading'
+                ? 'Matches will collect in this list.'
+                : emptyReason === 'awaiting'
+                  ? 'Search the query image to rank similar matches.'
+                  : emptyReason === 'empty'
+                    ? 'Try another image, or run the search again.'
+                    : 'Lower the similarity control to bring matches back into view.'}
+            </p>
           </div>
         )}
       </div>

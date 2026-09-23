@@ -1,0 +1,132 @@
+.workspace-bar {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  min-height: var(--layout-bar);
+  padding: var(--space-2) var(--space-3);
+  background: var(--surface-panel-strong);
+  border-bottom: 1px solid var(--border-default);
+  backdrop-filter: var(--backdrop-blur);
+}
+
+.workspace-bar-start {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.workspace-brand {
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: 700;
+  letter-spacing: var(--tracking-tight);
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.threshold-control {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: 1 1 12rem;
+  min-width: 9rem;
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+
+.threshold-control label {
+  flex-shrink: 0;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.threshold-control input[type='range'] {
+  flex: 1;
+  min-width: 4.5rem;
+  height: 1.25rem;
+  margin: 0;
+  accent-color: var(--accent-primary);
+  cursor: pointer;
+}
+
+.threshold-control input[type='range']:disabled {
+  opacity: var(--state-disabled-opacity);
+  cursor: not-allowed;
+}
+
+.threshold-value,
+.workspace-count {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.threshold-value {
+  min-width: 2.25rem;
+  color: var(--text-primary);
+}
+
+.workspace-count {
+  display: inline-flex;
+  align-items: center;
+  min-height: 1.5rem;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-full);
+  border: 1px solid var(--border-default);
+  background: var(--surface-control);
+  color: var(--text-muted);
+}
+
+.workspace-reset {
+  min-height: 2rem;
+  margin-left: auto;
+  padding-inline: var(--space-3);
+}
+
+@media (max-width: 768px) {
+  .workspace-bar {
+    gap: var(--space-2);
+    padding: var(--space-2);
+    min-height: 0;
+  }
+
+  .workspace-brand {
+    font-size: var(--text-sm);
+  }
+
+  .threshold-control {
+    flex: 1 1 8rem;
+    min-width: 7.5rem;
+  }
+
+  .workspace-reset {
+    margin-left: 0;
+  }
+}
+
+@media (max-width: 480px), (max-height: 640px) {
+  .workspace-brand {
+    display: none;
+  }
+
+  .workspace-count {
+    padding-inline: var(--space-2);
+  }
+}
+
+@media (max-height: 640px) {
+  .workspace-bar {
+    gap: var(--space-2);
+    padding: var(--space-1) var(--space-2);
+    min-height: 0;
+  }
+}

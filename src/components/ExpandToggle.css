@@ -1,80 +1,52 @@
-.btn-icon {
-  background: var(--surface-panel-strong);
-  border: 1px solid var(--border-default);
-  padding: 0.5rem;
-  cursor: pointer;
-  color: var(--text-secondary);
-  transition: background-color var(--transition-fast), border-color var(--transition-fast);
-  border-radius: var(--radius-md);
-  display: flex;
+.btn-icon.expand-toggle {
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 36px;
-  height: 36px;
+  width: 2.25rem;
+  height: 2.25rem;
+  flex-shrink: 0;
+  padding: 0;
+  color: var(--text-secondary);
+  background: var(--surface-control);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  transition:
+    background-color var(--transition-fast),
+    border-color var(--transition-fast),
+    color var(--transition-fast);
 }
 
-.btn-icon:hover {
+.btn-icon.expand-toggle:hover {
   background: var(--state-hover-bg);
-  color: var(--text-primary);
   border-color: var(--state-hover-border);
+  color: var(--text-primary);
 }
 
-.btn-icon svg {
-  width: 16px;
-  height: 16px;
-}
-
-.expand-toggle {
-  margin-left: 0;
-}
-
-.expand-toggle:focus-visible {
+.btn-icon.expand-toggle:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
 
-.app-container.loaded .expand-toggle {
-  position: absolute;
-  top: 1rem;
-  left: 340px;
-  z-index: 20;
-  margin: 0;
-  transform: translateX(-50%);
-  transition: left var(--transition-slow);
-}
-
-.app-container.loaded.expanded .expand-toggle {
-  left: 1rem;
-  transform: translateX(0);
-}
-
-.app-container.loaded.expanded .expand-toggle svg {
-  transform: rotate(180deg);
+.btn-icon.expand-toggle svg {
+  width: 16px;
+  height: 16px;
 }
 
 @media (max-width: 768px) {
-  .expand-toggle {
-    position: absolute;
-    top: 0.75rem;
-    right: 0.75rem;
-    left: auto;
-    z-index: 120;
-    width: 44px;
-    height: 44px;
-    margin: 0;
-    transform: none;
-    background: var(--surface-panel-strong);
-    box-shadow: var(--shadow-floating);
+  .btn-icon.expand-toggle {
+    width: 2.75rem;
+    height: 2.75rem;
   }
 
-  .app-container.loaded .expand-toggle,
-  .app-container.loaded.expanded .expand-toggle {
-    left: auto;
-    right: 0.75rem;
-    transform: none;
-  }
-
-  .app-container.loaded.expanded .expand-toggle svg {
+  .btn-icon.expand-toggle svg {
     transform: rotate(90deg);
+  }
+}
+
+@media (max-height: 640px) {
+  .btn-icon.expand-toggle {
+    width: 2.25rem;
+    height: 2.25rem;
   }
 }

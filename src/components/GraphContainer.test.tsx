@@ -59,8 +59,6 @@ function renderGraphContainer(overrides: Partial<React.ComponentProps<typeof Gra
       onNodeSelect={vi.fn()}
       onNodeClick={vi.fn()}
       onViewModeChange={vi.fn()}
-      onThresholdChange={vi.fn()}
-      onReset={vi.fn()}
       onRetry={vi.fn()}
       {...overrides}
     />

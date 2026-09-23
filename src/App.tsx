@@ -2,7 +2,7 @@ import React, { useState, useCallback, useMemo, useEffect } from 'react'
 import './App.css'
 import LandingUploader from './components/LandingUploader'
 import Sidebar from './components/Sidebar'
-import ExpandToggle from './components/ExpandToggle'
+import WorkspaceBar from './components/WorkspaceBar'
 import GraphContainer from './components/GraphContainer'
 import type { ResultItem, ViewState } from './types'
 import {
@@ -80,6 +80,7 @@ export default function App() {
   const [error, setError] = useState<string | null>(null)
   const [dragActive, setDragActive] = useState(false)
   const [expandedView, setExpandedView] = useState(false)
+  const [hasSearched, setHasSearched] = useState(false)
   
   // Track last failed operation for retry functionality
   // When an API call fails, we store the operation details so retry can re-execute it
@@ -119,6 +120,7 @@ export default function App() {
     setQueryVector(null)
     setError(null)
     setSelectedNodeId(null)
+    setHasSearched(false)
   }
 
   const handleDragOver = (e: React.DragEvent<HTMLDivElement>) => {
@@ -142,6 +144,7 @@ export default function App() {
       setQueryVector(null)
       setError(null)
       setSelectedNodeId(null)
+      setHasSearched(false)
     }
   }
 
@@ -177,6 +180,7 @@ export default function App() {
       setDataItems(cappedItems)
       setInitialItems(cappedItems) // Store for reset functionality
       setSelectedNodeId(null)
+      setHasSearched(true)
     } catch (err: unknown) {
       console.error(err)
       const message = err instanceof Error ? err.message : String(err)
@@ -229,7 +233,7 @@ export default function App() {
   }, [dataItems, queryVector])
 
   const handleNodeSelect = useCallback((id: string) => {
-    setSelectedNodeId(id)
+    setSelectedNodeId(id || null)
   }, [])
 
   const handleViewModeChange = useCallback((mode: ViewState) => {
@@ -260,6 +264,7 @@ export default function App() {
     setDragActive(false)
     setExpandedView(false)
     setSelectedNodeId(null)
+    setHasSearched(false)
     setLastFailedOperation(null) // Clear failed operation tracking
   }
   
@@ -297,7 +302,19 @@ export default function App() {
   }
 
   return (
-    <div className={`app-container loaded${expandedView ? ' expanded' : ''}`}>
+    <div className={`workspace${expandedView ? ' is-rail-hidden' : ''}`}>
+      <WorkspaceBar
+        expanded={expandedView}
+        viewMode={viewMode}
+        threshold={threshold}
+        nodeCountInfo={nodeCountInfo}
+        loading={loading}
+        resetDisabled={loading || dataItems.every(item => item.generation === 0)}
+        onToggleExpanded={toggleExpandedView}
+        onViewModeChange={handleViewModeChange}
+        onThresholdChange={handleThresholdChange}
+        onReset={handleReset}
+      />
       <Sidebar
         file={file}
         dataItems={dataItems}
@@ -307,7 +324,6 @@ export default function App() {
         onUpload={handleUpload}
         onClear={handleClear}
       />
-      <ExpandToggle expanded={expandedView} onToggle={toggleExpandedView} />
       <GraphContainer
         dataItems={dataItems}
         filteredItems={filteredItems}
@@ -317,12 +333,11 @@ export default function App() {
         loading={loading}
         loadingStatus={loadingStatus}
         error={error}
+        hasSearched={hasSearched}
         nodeCountInfo={nodeCountInfo}
         onNodeSelect={handleNodeSelect}
         onNodeClick={handleNodeClick}
         onViewModeChange={handleViewModeChange}
-        onThresholdChange={handleThresholdChange}
-        onReset={handleReset}
         onRetry={handleRetry}
       />
     </div>
