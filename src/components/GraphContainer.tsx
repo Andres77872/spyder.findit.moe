@@ -1,35 +1,33 @@
-import { useState, useMemo, useCallback, useRef, useEffect } from 'react'
-import Graph3DThreeJS from '../Graph3DThreeJS'
+import { lazy, Suspense, useState, useCallback, useMemo, useRef, useEffect } from 'react'
 import ResultList from './ResultList'
 import DetailPanel from './DetailPanel'
-import type { ResultItem, ViewState, SortBy, GraphLink } from '../types'
-import {
-  computePairwiseLinks,
-  filterLinksByThreshold,
-  getThresholdPreservationInfo,
-} from '../utils/graphData'
+import type { ResultItem, ViewState, SortBy } from '../types'
+import { percent, postLabel } from '../types'
+import type { GraphView } from '../utils/graphData'
+import { closestNeighbors, indexConnections } from '../utils/connections'
 import './GraphContainer.css'
 
-interface NodeCountInfo {
-  visible: number
-  total: number
-}
+const Graph3DThreeJS = lazy(() => import('../Graph3DThreeJS'))
 
 interface Props {
-  dataItems: ResultItem[]
-  filteredItems: ResultItem[]
+  view: GraphView
   selectedNodeId: string | null
   viewMode: ViewState
   threshold: number
   loading: boolean
   loadingStatus?: string | null
   error: string | null
-  nodeCountInfo: NodeCountInfo
+  notice?: string | null
+  retryAfter?: number
   hasSearched?: boolean
   onNodeSelect: (id: string) => void
-  onNodeClick: (node: { query: string; id?: string }) => void
+  onSearchSimilar: (item: ResultItem) => void
   onViewModeChange: (mode: ViewState) => void
+  onCancel?: () => void
+  onShowAll?: () => void
   onRetry?: () => void
+  onBack?: () => void
+  onForward?: () => void
 }
 
 function StageMessage({ title, body }: { title: string; body: string }) {
@@ -52,89 +50,132 @@ function StageMessage({ title, body }: { title: string; body: string }) {
 }
 
 export default function GraphContainer({
-  dataItems,
-  filteredItems,
+  view,
   selectedNodeId,
   viewMode,
   threshold,
   loading,
   loadingStatus,
   error,
-  nodeCountInfo,
+  notice,
+  retryAfter = 0,
   hasSearched = true,
   onNodeSelect,
-  onNodeClick,
+  onSearchSimilar,
   onViewModeChange,
+  onCancel,
+  onShowAll,
   onRetry,
+  onBack,
+  onForward,
 }: Props) {
   const [sortBy, setSortBy] = useState<SortBy>('querySimilarity-desc')
   const [focusToken, setFocusToken] = useState(0)
-  const listRef = useRef<HTMLDivElement>(null)
-
-  const links = useMemo<GraphLink[]>(() => {
-    return filterLinksByThreshold(computePairwiseLinks(dataItems), threshold)
-  }, [dataItems, threshold])
-
-  const { preservedIds } = useMemo(() => {
-    return getThresholdPreservationInfo(dataItems, threshold, selectedNodeId)
-  }, [dataItems, threshold, selectedNodeId])
-
+  const [inspectorMinimized, setInspectorMinimized] = useState(false)
+  const { items: filteredItems, preservedIds, links } = view
+  const [previewId, setPreviewId] = useState<string | null>(null)
+  const Region = hasSearched ? 'main' : 'section'
+  const showMap = viewMode !== 'list'
+  // Retain the camera for this result set, never fetch a new hidden map in List.
+  const [visitedItems, setVisitedItems] = useState<ResultItem[] | null>(null)
+  const mapVisited = visitedItems === view.all.items
+  useEffect(() => {
+    if (showMap && filteredItems.length) setVisitedItems(view.all.items)
+    else if (!mapVisited) setVisitedItems(null)
+  }, [showMap, filteredItems.length, view.all.items, mapVisited])
+  const selectionOrigin = useRef<'map' | 'list'>('list')
+  const stage = useRef<HTMLDivElement>(null)
+  const [compact, setCompact] = useState(() => window.matchMedia?.('(max-width: 768px)').matches ?? false)
+  useEffect(() => {
+    const query = window.matchMedia?.('(max-width: 768px)')
+    if (!query) return
+    const resize = () => setCompact(query.matches)
+    query.addEventListener('change', resize)
+    return () => query.removeEventListener('change', resize)
+  }, [])
+  const connections = useMemo(() => indexConnections(view.all.links), [view.all.links])
+  const peers = useMemo(() => closestNeighbors(connections, selectedNodeId, threshold),
+    [connections, selectedNodeId, threshold])
+  const total = view.all.items.length
   const preservedCount = preservedIds.size
-  const graphStatusText = loading
-    ? (loadingStatus ?? 'Graph is updating while similar images load')
-    : preservedCount > 0
-      ? `${nodeCountInfo.visible} visible graph/list nodes. ${preservedCount} selected item shown because selected despite the current threshold.`
-      : `${nodeCountInfo.visible} visible graph/list nodes. Graph controls are ready.`
+  const graphStatusText = preservedCount
+    ? `${filteredItems.length} images. One selected image is outside the current link threshold.`
+    : `${filteredItems.length} images. ${links.length} connections meet the link threshold.`
 
-  const selectedItem = useMemo(() => {
-    return selectedNodeId ? dataItems.find(item => item.id === selectedNodeId) : null
-  }, [selectedNodeId, dataItems])
+  const selectedItem = filteredItems.find(item => item.id === selectedNodeId)
+  const minimized = compact && inspectorMinimized && viewMode === 'graph'
+  const overlay = compact && !!selectedItem && !minimized
+
+  const handleSelect = useCallback((id: string) => {
+    setInspectorMinimized(false)
+    setPreviewId(null)
+    onNodeSelect(id)
+  }, [onNodeSelect])
+
+  const selectInGraph = useCallback((id: string) => {
+    selectionOrigin.current = 'map'
+    handleSelect(id)
+  }, [handleSelect])
+
+  const selectInList = useCallback((id: string) => {
+    selectionOrigin.current = 'list'
+    handleSelect(id)
+  }, [handleSelect])
+
+  function closeInspector() {
+    handleSelect('')
+    requestAnimationFrame(() => {
+      const list = stage.current?.querySelector<HTMLElement>('.result-item[tabindex="0"]')
+      const graph = stage.current?.querySelector<HTMLElement>('#graph-panel:not([hidden]) .graph3d-canvas')
+      const next = selectionOrigin.current === 'map' ? graph ?? list : list ?? graph
+      const target = next ?? document.getElementById('similarity-threshold')
+      target?.focus({ preventScroll: true })
+    })
+  }
 
   const handleFocusInGraph = useCallback(() => {
-    if (viewMode === 'list') {
+    if (compact) {
+      onViewModeChange('graph')
+      setInspectorMinimized(true)
+    } else if (viewMode === 'list') {
       onViewModeChange('hybrid')
     }
     setFocusToken(token => token + 1)
-  }, [viewMode, onViewModeChange])
+    selectionOrigin.current = 'map'
+  }, [compact, viewMode, onViewModeChange])
 
-  const handleExpand = useCallback((item: ResultItem) => {
-    onNodeClick({ query: item.query, id: item.id })
-  }, [onNodeClick])
+  const announcement = loading ? loadingStatus : selectedItem
+    ? `Selected ${postLabel(selectedItem.sources[0])}. Similarity to upload ${percent(selectedItem.querySimilarity)}.`
+    : graphStatusText
 
-  const [announcement, setAnnouncement] = useState('')
-
-  useEffect(() => {
-    if (selectedItem) {
-      setAnnouncement(`Selected: ${selectedItem.query}, similarity ${selectedItem.querySimilarity.toFixed(2)}`)
-    }
-  }, [selectedItem])
-
-  useEffect(() => {
-    setAnnouncement(`Threshold: ${threshold.toFixed(2)}, ${nodeCountInfo.visible} nodes visible`)
-  }, [threshold, nodeCountInfo.visible])
-
-  const awaitingFirstSearch = !loading && dataItems.length === 0 && !hasSearched
-  const listEmptyReason = loading
-    ? 'loading'
-    : dataItems.length === 0
-      ? (hasSearched ? 'empty' : 'awaiting')
-      : 'filtered'
+  const listEmptyReason = loading ? 'loading' : total === 0 ? 'empty' : 'filtered'
 
   return (
-    <main className="tri-panel-container" role="application" aria-label="Similarity explorer">
+    <Region className="tri-panel-container" aria-label="Similarity explorer"
+      onKeyDown={event => {
+        if (event.key !== 'Escape' || !selectedItem || event.defaultPrevented || loading) return
+        if ((event.target as HTMLElement).closest('dialog, select')) return
+        event.preventDefault()
+        closeInspector()
+      }}>
       <div aria-live="polite" aria-atomic="true" className="sr-only" role="status">
         {announcement}
       </div>
-      <div
-        id="graph-status"
-        aria-live="polite"
-        aria-atomic="true"
-        className="sr-only"
-        role="status"
-      >
-        {graphStatusText}
-      </div>
+      <div id="graph-status" className="sr-only">{graphStatusText}</div>
 
+      {hasSearched && loading && (
+        <div className="map-progress">
+          <span className="loading-spinner" />
+          <span>{loadingStatus ?? 'Analyzing image similarity…'}</span>
+          <button type="button" className="ui-btn ui-btn-secondary" onClick={onCancel}
+            aria-label="Cancel and keep current map">Cancel</button>
+        </div>
+      )}
+      {(notice || (!error && retryAfter > 0)) && (
+        <p className="map-notice" role="status">
+          {notice} {retryAfter > 0 && `Try again in ${retryAfter}s.`}
+        </p>
+      )}
       {error && (
         <div className="error-alert" role="alert" aria-live="assertive">
           <div className="error-icon" aria-hidden="true">
@@ -145,13 +186,14 @@ export default function GraphContainer({
           </div>
           <div className="error-content">
             <p className="error-message">The similarity search stopped before it could finish.</p>
-            <p className="error-detail">{error}</p>
+            <p className="error-detail">{error} {retryAfter > 0 && `Try again in ${retryAfter}s.`}</p>
           </div>
           {onRetry && (
             <button
               type="button"
               className="ui-btn retry-btn"
               onClick={onRetry}
+              disabled={loading || retryAfter > 0}
               aria-label="Retry loading images"
             >
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -164,38 +206,32 @@ export default function GraphContainer({
         </div>
       )}
 
-      <div
-        className={`tri-panel-content${awaitingFirstSearch ? ' is-awaiting' : ''}`}
-        data-view={viewMode}
-        data-selected={selectedItem ? 'true' : 'false'}
-      >
-        {loading && (
-          <div className="loading-overlay" role="status" aria-live="polite">
-            <div className="loading-content">
-              <div className="loading-spinner large" />
-              <p>{loadingStatus ?? 'Analyzing image similarity...'}</p>
-            </div>
-          </div>
-        )}
+      {hasSearched && !links.length && total > 1 && threshold > 0 && onShowAll && (
+        <div className="filter-recovery">
+          <span>No links meet the current threshold.</span>
+          <button type="button" className="ui-btn ui-btn-secondary" disabled={loading}
+            onClick={() => {
+              onShowAll()
+              document.getElementById('similarity-threshold')?.focus()
+            }}>Show all {total}</button>
+        </div>
+      )}
 
-        {awaitingFirstSearch ? (
-          <StageMessage
-            title={error ? 'Ready for another search' : 'Build a similarity map'}
-            body={
-              error
-                ? 'Retry from the banner above, or choose another image and search again.'
-                : 'Use Search similar on the query image. Matches will show up here as a ranked list and a connected map.'
-            }
-          />
-        ) : (
-          <>
+      {hasSearched && (
+        <div className="tri-panel-content"
+          id="explorer-view" role="tabpanel" aria-labelledby={`${viewMode}-tab`}
+          data-view={viewMode}
+          data-selected={!!selectedItem}
+          data-minimized={minimized}
+        >
+          <div ref={stage} inert={loading || overlay}
+            className={`exploration-stage${loading ? ' is-loading' : ''}`}>
             {(viewMode === 'list' || viewMode === 'hybrid') && (
               <div
                 id="result-list-panel"
-                role="tabpanel"
-                aria-labelledby="list-tab"
+                aria-label="Ranked images"
+                role="region"
                 className="panel result-list-panel"
-                ref={listRef}
               >
                 <ResultList
                   items={filteredItems}
@@ -206,46 +242,51 @@ export default function GraphContainer({
                   sortBy={sortBy}
                   emptyReason={listEmptyReason}
                   emptyDetail={loadingStatus}
-                  onSelect={onNodeSelect}
+                  onSelect={selectInList}
+                  onPreview={setPreviewId}
                   onSortChange={setSortBy}
                 />
               </div>
             )}
 
-            {(viewMode === 'graph' || viewMode === 'hybrid') && (
+            {(showMap || mapVisited) && (
               <div
-                id="graph-panel"
-                role="tabpanel"
-                aria-labelledby="graph-tab"
+                id="graph-panel" hidden={!showMap}
+                aria-label="Image map"
+                role="region"
                 aria-describedby="graph-status"
                 aria-busy={loading}
                 className="panel graph-panel"
               >
-                {filteredItems.length > 0 ? (
-                  <Graph3DThreeJS
-                    dataItems={filteredItems}
-                    selectedNodeId={selectedNodeId}
-                    preservedIds={preservedIds}
-                    threshold={threshold}
-                    loading={loading}
-                    statusText={graphStatusText}
-                    focusToken={focusToken}
-                    onNodeSelect={onNodeSelect}
-                    onNodeClick={onNodeClick}
-                  />
-                ) : (
+                {(filteredItems.length > 0 || (mapVisited && total > 0)) && (
+                  <Suspense fallback={<StageMessage title="Loading graph" body="Preparing the 3D view." />}>
+                    <Graph3DThreeJS
+                      view={view}
+                      connections={connections}
+                      threshold={threshold}
+                      previewId={previewId}
+                      selectedNodeId={selectedNodeId}
+                      loading={loading}
+                      suspended={!showMap || overlay || loading}
+                      statusText={graphStatusText}
+                      focusToken={focusToken}
+                      onNodeSelect={selectInGraph}
+                    />
+                  </Suspense>
+                )}
+                {!filteredItems.length && (
                   <StageMessage
                     title={
                       loading
                         ? (loadingStatus ?? 'Searching for similar images')
-                        : dataItems.length === 0
+                        : total === 0
                           ? 'No similar images came back'
                           : 'Every match is outside this threshold'
                     }
                     body={
                       loading
                         ? 'The map fills in as matches arrive.'
-                        : dataItems.length === 0
+                        : total === 0
                           ? 'Try another image, or run the search again.'
                           : 'Lower the similarity control in the top bar to bring matches back into view.'
                     }
@@ -253,7 +294,19 @@ export default function GraphContainer({
                 )}
               </div>
             )}
+          </div>
 
+          {minimized && selectedItem && (
+            <button
+              type="button"
+              className="ui-btn ui-btn-secondary restore-inspector"
+              onClick={() => setInspectorMinimized(false)}
+            >
+              Inspect {postLabel(selectedItem.sources[0])}
+            </button>
+          )}
+
+          {selectedItem && (
             <div
               id="detail-panel"
               role="region"
@@ -261,18 +314,24 @@ export default function GraphContainer({
               className="panel detail-panel-wrapper"
             >
               <DetailPanel
-                item={selectedItem ?? null}
-                allItems={dataItems}
-                links={links}
-                onClose={() => onNodeSelect('')}
+                item={selectedItem}
+                overlay={overlay}
+                allItems={view.all.items}
+                peers={peers}
+                onInspect={handleSelect}
+                onPreview={setPreviewId}
+                onBack={onBack}
+                onForward={onForward}
+                onClose={closeInspector}
                 onFocusInGraph={handleFocusInGraph}
-                onExpand={handleExpand}
+                onSearchSimilar={onSearchSimilar}
+                retryAfter={retryAfter}
                 loading={loading}
               />
             </div>
-          </>
-        )}
-      </div>
-    </main>
+          )}
+        </div>
+      )}
+    </Region>
   )
 }

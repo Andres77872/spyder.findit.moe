@@ -1,27 +1,17 @@
 import { render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import Sidebar from './Sidebar'
-import type { ResultItem } from '../types'
+import { pools, sampleFile } from '../test/fixtures'
 
-const file = new File(['image bytes'], 'sample.png', { type: 'image/png' })
-
-const dataItems: ResultItem[] = [
-  {
-    id: 'alpha',
-    vector: [1, 0, 0],
-    img: 'https://example.com/alpha.jpg',
-    query: 'alpha result',
-    querySimilarity: 0.95,
-    generation: 0,
-    sourcePool: 'danbooru',
-  },
-]
+const file = sampleFile()
 
 function renderSidebar(overrides: Partial<React.ComponentProps<typeof Sidebar>> = {}) {
   render(
     <Sidebar
       file={file}
-      dataItems={dataItems}
+      catalog={pools}
+      onPoolsChange={vi.fn()}
+      retryAfter={0}
       loading={false}
       loadingStatus={null}
       error={null}
@@ -42,7 +32,7 @@ describe('Sidebar status accessibility', () => {
     expect(screen.getByRole('button', { name: /clear selected image and results/i })).toBeTruthy()
   })
 
-  it('communicates busy state and disables unsafe controls while loading', () => {
+  it('allows cancelling but prevents duplicate requests while loading', () => {
     renderSidebar({
       loading: true,
       loadingStatus: 'Expanding similar results from the selected item',
@@ -52,11 +42,11 @@ describe('Sidebar status accessibility', () => {
       name: /expanding similar results from the selected item/i,
     }) as HTMLButtonElement
     const clearButton = screen.getByRole('button', {
-      name: /clear disabled while search is in progress/i,
+      name: /cancel search and clear selected image/i,
     }) as HTMLButtonElement
 
     expect(searchButton.disabled).toBe(true)
-    expect(clearButton.disabled).toBe(true)
+    expect(clearButton.disabled).toBe(false)
     expect(screen.getByText(/expanding similar results from the selected item/i)).toBeTruthy()
   })
 

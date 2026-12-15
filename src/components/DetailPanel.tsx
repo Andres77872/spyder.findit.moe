@@ -1,196 +1,180 @@
-import { useMemo } from 'react'
-import type { ResultItem, GraphLink } from '../types'
+import { useLayoutEffect, useRef, useState } from 'react'
+import type { ResultItem } from '../types'
+import { percent, postLabel } from '../types'
+import type { Neighbor } from '../utils/connections'
+import Icon from './Icon'
 import './DetailPanel.css'
 
 interface DetailPanelProps {
-  item: ResultItem | null
+  item: ResultItem
   allItems: ResultItem[]
-  links: GraphLink[]
-  onClose?: () => void
-  onFocusInGraph?: () => void
-  onExpand?: (item: ResultItem) => void
-  loading?: boolean
+  peers: Neighbor[]
+  onClose: () => void
+  onFocusInGraph: () => void
+  onSearchSimilar: (item: ResultItem) => void
+  onInspect: (id: string) => void
+  onPreview: (id: string | null) => void
+  onBack?: () => void
+  onForward?: () => void
+  loading: boolean
+  retryAfter: number
+  overlay: boolean
 }
 
 export default function DetailPanel({
-  item,
-  allItems,
-  links,
-  onClose,
-  onFocusInGraph,
-  onExpand,
-  loading,
+  item, allItems, peers, onClose, onFocusInGraph, onSearchSimilar, onInspect, onPreview,
+  onBack, onForward, loading, retryAfter, overlay,
 }: DetailPanelProps) {
-  const similarPeers = useMemo(() => {
-    if (!item) return []
+  const content = useRef<HTMLDivElement>(null)
+  const heading = useRef<HTMLHeadingElement>(null)
+  const navigating = useRef(false)
+  const preview = useRef<HTMLDialogElement>(null)
+  const [enlarged, setEnlarged] = useState(false)
+  const label = postLabel(item.sources[0])
+  const { dimensions, color, foundFrom } = item
+  const canReturn = foundFrom && allItems.some(entry => entry.id === foundFrom.id)
 
-    const connectedEdges: { peerId: string; similarity: number }[] = []
-
-    for (const link of links) {
-      const sourceId = typeof link.source === 'string' ? link.source : link.source.id
-      const targetId = typeof link.target === 'string' ? link.target : link.target.id
-
-      if (sourceId === item.id) {
-        connectedEdges.push({ peerId: targetId, similarity: link.value })
-      } else if (targetId === item.id) {
-        connectedEdges.push({ peerId: sourceId, similarity: link.value })
-      }
-    }
-
-    const topEdges = connectedEdges
-      .sort((a, b) => b.similarity - a.similarity)
-      .slice(0, 5)
-
-    return topEdges.map(edge => {
-      const peer = allItems.find(i => i.id === edge.peerId)
-      return peer ? { ...peer, edgeSimilarity: edge.similarity } : null
-    }).filter((peer): peer is ResultItem & { edgeSimilarity: number } => peer !== null)
-  }, [item, allItems, links])
-
-  if (!item) {
-    return (
-      <div className="detail-panel detail-panel-empty">
-        <div className="ui-empty">
-          <div className="ui-empty-icon" aria-hidden="true">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75">
-              <rect x="4" y="4" width="16" height="16" rx="2" />
-              <path d="M8 15l2.5-3 2 2.5L16 10" />
-            </svg>
-          </div>
-          <h3>Inspector</h3>
-          <p>Select a result to see its similarity, source, and closest matches.</p>
-        </div>
-      </div>
-    )
+  function navigate(next: () => void) {
+    // The triggering button can disappear or become disabled before the next layout.
+    navigating.current = true
+    onPreview(null)
+    next()
   }
 
-  const similarityPercent = Math.round(item.querySimilarity * 100)
+  useLayoutEffect(() => {
+    if (content.current) content.current.scrollTop = 0
+    if (navigating.current || overlay) heading.current?.focus({ preventScroll: true })
+    navigating.current = false
+  }, [item.id, overlay])
 
   return (
     <div className="detail-panel">
       <div className="detail-header">
         <div className="detail-heading">
-          <p className="ui-kicker">Inspector</p>
-          <h3 className="detail-title">{item.query}</h3>
+          <p className="ui-kicker">Image details</p>
+          <h2 className="detail-title" ref={heading} tabIndex={-1}>{label}</h2>
         </div>
-        {onClose && (
-          <button
-            type="button"
-            className="detail-close-btn"
-            onClick={onClose}
-            aria-label="Close detail panel"
-          >
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <path d="M18 6L6 18M6 6l12 12" />
-            </svg>
-          </button>
-        )}
+        <div className="detail-history">
+          <button className="icon-btn" type="button" disabled={!onBack || loading} onClick={() => onBack && navigate(onBack)}
+            aria-label="Previous inspected image" title="Previous inspected image"><Icon name="back" /></button>
+          <button className="icon-btn" type="button" disabled={!onForward || loading} onClick={() => onForward && navigate(onForward)}
+            aria-label="Next inspected image" title="Next inspected image"><Icon name="forward" /></button>
+        </div>
+        <button type="button" className="icon-btn detail-close-btn" onClick={onClose}
+          aria-label="Close detail panel" title="Close details (Esc)"><Icon name="close" /></button>
       </div>
 
-      <div className="detail-image-container">
-        <img src={item.img} alt={item.query} className="detail-image" />
-        <span className={`detail-generation-badge ${item.generation === 0 ? 'original' : 'expanded'}`}>
-          {item.generation === 0 ? 'Original' : `Expanded G${item.generation}`}
-        </span>
-      </div>
+      <div className="detail-content" ref={content}>
+        <button className="detail-image-container" type="button" aria-label={`Enlarge ${label}`}
+          onClick={() => {
+            setEnlarged(true)
+            preview.current?.showModal()
+          }}>
+          <img key={item.preview} src={item.preview} alt={label} decoding="async" className="detail-image"
+            onError={event => { event.currentTarget.hidden = true }} />
+          <span className="missing-image">Preview unavailable. Try the full image.</span>
+          <span className="enlarge-icon"><Icon name="expand" /></span>
+        </button>
 
-      <div className="detail-content">
-        <section className="detail-section similarity-section">
+        <section className="detail-info">
           <div className="similarity-heading">
-            <label className="detail-label" id="detail-similarity-label">Similarity to query</label>
-            <span className="similarity-percent">{similarityPercent}%</span>
+            <span id="detail-similarity-label">Similarity to upload</span>
+            <strong>{percent(item.querySimilarity)}</strong>
           </div>
-          <div className="similarity-row">
-            <div
-              className="meter"
-              role="meter"
-              aria-labelledby="detail-similarity-label"
-              aria-valuemin={0}
-              aria-valuemax={1}
-              aria-valuenow={item.querySimilarity}
-              aria-valuetext={`${item.querySimilarity.toFixed(3)} similarity to the query`}
-            >
-              <span className="meter-fill" style={{ width: `${similarityPercent}%` }} />
-            </div>
-            <span className="score-number">{item.querySimilarity.toFixed(3)}</span>
+          <div className="meter" role="meter" aria-labelledby="detail-similarity-label"
+            aria-valuemin={0} aria-valuemax={1} aria-valuenow={item.querySimilarity}
+            aria-valuetext={percent(item.querySimilarity)}>
+            <span className="meter-fill" style={{ width: percent(item.querySimilarity) }} />
+          </div>
+          <dl className="detail-meta">
+            <div><dt>Dimensions</dt><dd>{dimensions
+              ? `${dimensions.width} × ${dimensions.height} px` : 'Unavailable'}</dd></div>
+            <div><dt>Image ID</dt><dd>#{item.imageId}</dd></div>
+            <div><dt>Indexed color</dt><dd>{color
+              ? <><i className="color-sample" style={{ backgroundColor: color }} />{color}</>
+              : 'Unavailable'}</dd></div>
+            <div><dt>Added by</dt><dd>{item.generation ? `Expansion ${item.generation}` : 'Initial search'}</dd></div>
+          </dl>
+          {foundFrom && <p className="found-from">
+            Found from {canReturn
+              ? <button type="button" disabled={loading} onClick={() => navigate(() => onInspect(foundFrom.id))}>{foundFrom.label}</button>
+              : foundFrom.label}
+          </p>}
+        </section>
+
+        <section className="detail-section">
+          <h3>Source posts <span>{item.sources.length}</span></h3>
+          <div className="detail-sources">
+            {item.sources.map(post => (
+              <a key={`${post.pool}:${post.id}`} href={post.source} target="_blank"
+                className="detail-source-pool" rel="noopener noreferrer">
+                {postLabel(post)}<Icon name="external" size={14} />
+              </a>
+            ))}
           </div>
         </section>
 
-        <section className="detail-meta">
-          <div>
-            <label className="detail-label">Generation</label>
-            <span className={`detail-generation ${item.generation === 0 ? 'original' : 'expanded'}`}>
-              {item.generation === 0 ? 'Original result' : `Level ${item.generation} expansion`}
-            </span>
-          </div>
-          {item.sourcePool && (
-            <div>
-              <label className="detail-label">Source</label>
-              <span className="detail-source-pool">{item.sourcePool}</span>
+        <section className="detail-section detail-peers">
+          <h3>Closest to this image</h3>
+          {peers.length ? (
+            <div className="similar-peers-list">
+              {peers.map(({ id, value }, index) => {
+                const peer = allItems.find(entry => entry.id === id)
+                if (!peer) return null
+                const name = postLabel(peer.sources[0])
+                return (
+                  <button key={id} type="button" className="similar-peer" disabled={loading}
+                    aria-label={`Inspect ${name}, ${percent(value)} similar to this image`}
+                    onPointerEnter={() => onPreview(id)} onPointerLeave={() => onPreview(null)}
+                    onFocus={() => onPreview(id)} onBlur={() => onPreview(null)}
+                    onClick={() => navigate(() => onInspect(id))}>
+                    <span className="peer-rank">{index + 1}</span>
+                    <img src={peer.preview} alt="" className="peer-thumbnail" loading="lazy" />
+                    <span className="peer-query">{name}</span>
+                    <strong>{percent(value)}</strong>
+                    <Icon name="forward" size={15} />
+                  </button>
+                )
+              })}
             </div>
+          ) : (
+            <p className="hint">{allItems.length === 1
+              ? 'Search similar to add related images.'
+              : 'No connections at this threshold. Lower the link threshold to see more.'}</p>
           )}
         </section>
-
-        {similarPeers.length > 0 && (
-          <section className="detail-section">
-            <label className="detail-label">Closest matches</label>
-            <div className="similar-peers-list" role="list">
-              {similarPeers.map(peer => (
-                <div key={peer.id} className="similar-peer" role="listitem">
-                  <img src={peer.img} alt="" className="peer-thumbnail" />
-                  <div className="peer-info">
-                    <p className="peer-query">{peer.query}</p>
-                    <div className="meter peer-meter" aria-hidden="true">
-                      <span
-                        className="meter-fill"
-                        style={{ width: `${Math.round(peer.edgeSimilarity * 100)}%` }}
-                      />
-                    </div>
-                  </div>
-                  <span className="peer-score">{peer.edgeSimilarity.toFixed(2)}</span>
-                </div>
-              ))}
-            </div>
-          </section>
-        )}
       </div>
 
       <div className="detail-actions">
-        {onFocusInGraph && (
-          <button
-            type="button"
-            className="ui-btn ui-btn-secondary detail-action-btn"
-            onClick={onFocusInGraph}
-            aria-label="Focus this item in graph"
-          >
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <circle cx="12" cy="12" r="3" />
-              <path d="M12 2v2m0 16v2M2 12h2m16 0h2" />
-            </svg>
-            Focus
-          </button>
-        )}
-        {onExpand && (
-          <button
-            type="button"
-            className="ui-btn ui-btn-primary detail-action-btn"
-            onClick={() => onExpand(item)}
-            disabled={loading}
-            aria-label="Find similar images"
-          >
-            {loading ? (
-              <span className="btn-loading">Loading</span>
-            ) : (
-              <>
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                  <path d="M12 5v14M5 12h14" />
-                </svg>
-                Expand
-              </>
-            )}
-          </button>
-        )}
+        <button className="ui-btn ui-btn-primary" type="button" onClick={() => onSearchSimilar(item)}
+          disabled={loading || retryAfter > 0} aria-label="Search similar images for this result"
+          title="Add related images to this map">
+          {loading ? <span className="loading-spinner" /> : <Icon name="network" />}
+          {loading ? 'Searching' : 'Search similar'}
+        </button>
+        <button className="ui-btn ui-btn-secondary" type="button" onClick={onFocusInGraph}
+          disabled={loading} aria-label="Focus this item in graph">
+          <Icon name="focus" /> Focus
+        </button>
       </div>
+
+      <dialog className="image-dialog" ref={preview} onClose={() => setEnlarged(false)} aria-label={`Enlarged preview of ${label}`}
+        onClick={event => { if (event.target === event.currentTarget) preview.current?.close() }}>
+        <div className="image-dialog-heading">
+          <strong>{label}</strong>
+          <button className="icon-btn" type="button" aria-label="Close enlarged preview"
+            onClick={() => preview.current?.close()}><Icon name="close" /></button>
+        </div>
+        {enlarged && (
+          <>
+            <img src={item.img} alt={label} decoding="async" onError={event => {
+              if (event.currentTarget.src !== item.preview) event.currentTarget.src = item.preview
+              else event.currentTarget.hidden = true
+            }} />
+            <p className="missing-image">Image unavailable. Check the source posts in the inspector.</p>
+          </>
+        )}
+      </dialog>
     </div>
   )
 }

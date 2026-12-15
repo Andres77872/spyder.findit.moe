@@ -1,24 +1,38 @@
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
+import Brand from './Brand'
+import Icon from './Icon'
 import './LandingUploader.css'
 
 interface Props {
+  error?: string | null
   dragActive: boolean
-  onDragOver: (e: React.DragEvent<HTMLDivElement>) => void
-  onDragLeave: (e: React.DragEvent<HTMLDivElement>) => void
-  onDrop: (e: React.DragEvent<HTMLDivElement>) => void
+  onDragOver: (e: React.DragEvent<HTMLElement>) => void
+  onDragLeave: (e: React.DragEvent<HTMLElement>) => void
+  onDrop: (e: React.DragEvent<HTMLElement>) => void
+  onPasteFile?: (file: File) => void
   onFileChange: (e: React.ChangeEvent<HTMLInputElement>) => void
 }
 
-const FORMATS = ['JPG', 'PNG', 'GIF', 'WebP']
-
 export default function LandingUploader({
+  error,
   dragActive,
   onDragOver,
   onDragLeave,
   onDrop,
   onFileChange,
+  onPasteFile,
 }: Props) {
   const [selectedFileName, setSelectedFileName] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!onPasteFile) return
+    function paste(event: ClipboardEvent) {
+      const file = event.clipboardData?.files[0]
+      if (file?.type.startsWith('image/')) onPasteFile?.(file)
+    }
+    window.addEventListener('paste', paste)
+    return () => window.removeEventListener('paste', paste)
+  }, [onPasteFile])
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     setSelectedFileName(e.target.files?.[0]?.name ?? null)
@@ -26,98 +40,40 @@ export default function LandingUploader({
   }
 
   return (
-    <div
+    <main
       className={`landing${dragActive ? ' is-dragging' : ''}`}
       onDragOver={onDragOver}
       onDragEnter={onDragOver}
       onDragLeave={onDragLeave}
       onDrop={onDrop}
     >
-      <div className="landing-atmosphere" aria-hidden="true" />
+      <header>
+        <Brand />
+        <a href="https://github.com/Andres77872/spyder.findit.moe" target="_blank" rel="noopener noreferrer">
+          View on GitHub <Icon name="external" size={15} />
+        </a>
+      </header>
       <div className="landing-shell">
-        <header className="landing-brand">
-          <span className="brand-mark" aria-hidden="true">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <circle cx="11" cy="11" r="6" />
-              <path d="m20 20-3.5-3.5" />
-            </svg>
-          </span>
-          <div>
-            <h1 className="app-title">
-              <span className="title-find">Find</span>
-              <span className="title-it">It</span>
-            </h1>
-            <p className="app-subtitle">Visual Image Search Engine</p>
-          </div>
-        </header>
-
-        <div className="landing-layout">
-          <section className="landing-intro">
-            <p className="ui-kicker">Similarity explorer</p>
-            <h2>Find images that look like yours.</h2>
-            <p className="landing-lead">
-              Upload a picture, rank the closest matches, and grow a similarity map from any result.
-            </p>
-            <ol className="landing-steps">
-              <li>
-                <span>1</span>
-                Drop an image to start
-              </li>
-              <li>
-                <span>2</span>
-                Search for similar matches
-              </li>
-              <li>
-                <span>3</span>
-                Expand the map from any result
-              </li>
-            </ol>
-          </section>
-
-          <div className="landing-panel">
-            <input
-              id="landing-upload-input"
-              className="sr-only landing-upload-input"
-              type="file"
-              accept="image/*"
-              onChange={handleFileChange}
-              aria-describedby="landing-upload-description landing-upload-file-types landing-upload-status landing-upload-jsdom-note"
-            />
-            <label htmlFor="landing-upload-input" className={`upload-area${dragActive ? ' active' : ''}`}>
-              <span className="sr-only">Upload image file</span>
-              <span className="upload-icon" aria-hidden="true">
-                <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                     strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
-                  <polyline points="17 8 12 3 7 8"/>
-                  <line x1="12" y1="3" x2="12" y2="15"/>
-                </svg>
-              </span>
-              <span className="upload-copy">
-                <span id="landing-upload-description" className="main-instruction">
-                  Drop an image here or click to browse
-                </span>
-                <span id="landing-upload-file-types" className="file-types">
-                  <span className="file-types-label">Supports</span>
-                  {FORMATS.map(format => (
-                    <span key={format} className="ui-chip">{format}</span>
-                  ))}
-                </span>
-                <span
-                  id="landing-upload-status"
-                  className={`selected-file-status${selectedFileName ? ' is-set' : ''}`}
-                  aria-live="polite"
-                >
-                  {selectedFileName ? `Selected file: ${selectedFileName}` : 'No file selected'}
-                </span>
-                <span id="landing-upload-jsdom-note" className="sr-only">
-                  Native file-picker activation requires manual browser validation.
-                </span>
-              </span>
-            </label>
-          </div>
+        <img src="/map-preview.svg" className="landing-illustration" alt="" width="432" height="165" />
+        <h2>Find images that <span>look alike.</span></h2>
+        <p className="landing-lead">Start with one image. Compare matches, inspect their sources and follow connections across a visual map.</p>
+        <div className="landing-panel">
+          <input id="landing-upload-input" className="sr-only landing-upload-input"
+            type="file" accept="image/jpeg,image/png,image/gif,image/webp"
+            onChange={handleFileChange} aria-label="Upload image file"
+            aria-describedby="landing-upload-description landing-upload-file-types landing-upload-status" />
+          <label htmlFor="landing-upload-input" className="upload-area">
+            <span className="ui-btn ui-btn-primary"><Icon name="upload" /> Choose image</span>
+            <span id="landing-upload-description">
+              {dragActive ? 'Drop your image here' : 'Drag and drop or paste an image'}
+            </span>
+          </label>
         </div>
+        <p id="landing-upload-file-types">JPG, PNG, GIF or WebP · Up to 16 megapixels · Under 8 MiB</p>
+        <p id="landing-upload-status" aria-live="polite">
+          {error ? <span role="alert">{error}</span> : selectedFileName && `Selected file: ${selectedFileName}`}
+        </p>
       </div>
-    </div>
+    </main>
   )
 }

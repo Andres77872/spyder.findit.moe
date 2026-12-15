@@ -1,3 +1,4 @@
+import Icon from './Icon'
 import './ExpandToggle.css'
 
 interface Props {
@@ -7,8 +8,8 @@ interface Props {
 
 export default function ExpandToggle({ expanded, onToggle }: Props) {
   const controlLabel = expanded
-    ? 'Show sidebar controls drawer'
-    : 'Hide sidebar controls drawer'
+    ? 'Show query settings'
+    : 'Hide query settings'
 
   return (
     <button
@@ -19,13 +20,8 @@ export default function ExpandToggle({ expanded, onToggle }: Props) {
       aria-controls="app-sidebar"
       aria-expanded={!expanded}
     >
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-        {expanded ? (
-          <polyline points="9 18 15 12 9 6" />
-        ) : (
-          <polyline points="15 18 9 12 15 6" />
-        )}
-      </svg>
+      <Icon name="settings" />
+      <span>Query</span>
     </button>
   )
 }

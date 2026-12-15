@@ -1,3 +1,6 @@
+import { useEffect, useRef } from 'react'
+import Brand from './Brand'
+import Icon from './Icon'
 import ExpandToggle from './ExpandToggle'
 import ViewToggle from './ViewToggle'
 import type { ViewState } from '../types'
@@ -9,6 +12,7 @@ interface NodeCountInfo {
 }
 
 interface Props {
+  hasMap: boolean
   expanded: boolean
   viewMode: ViewState
   threshold: number
@@ -22,6 +26,7 @@ interface Props {
 }
 
 export default function WorkspaceBar({
+  hasMap,
   expanded,
   viewMode,
   threshold,
@@ -33,22 +38,24 @@ export default function WorkspaceBar({
   onThresholdChange,
   onReset,
 }: Props) {
-  const thresholdLabel = `${threshold.toFixed(2)} similarity threshold`
+  const header = useRef<HTMLElement>(null)
+  useEffect(() => {
+    if (hasMap) header.current?.querySelector<HTMLButtonElement>('[aria-selected="true"]')?.focus()
+  }, [hasMap])
+  const thresholdLabel = `${Math.round(threshold * 100)}% minimum similarity between connected images`
+  if (!hasMap) return <header className="workspace-bar"><Brand /></header>
 
   return (
-    <header className="workspace-bar">
+    <header ref={header} className="workspace-bar">
       <div className="workspace-bar-start">
+        <Brand />
         <ExpandToggle expanded={expanded} onToggle={onToggleExpanded} />
-        <p className="workspace-brand">
-          <span className="title-find">Find</span>
-          <span className="title-it">It</span>
-        </p>
       </div>
 
       <ViewToggle viewMode={viewMode} onViewModeChange={onViewModeChange} />
 
       <div className="threshold-control">
-        <label htmlFor="similarity-threshold">Similarity</label>
+        <label htmlFor="similarity-threshold">Link threshold</label>
         <input
           id="similarity-threshold"
           type="range"
@@ -63,10 +70,10 @@ export default function WorkspaceBar({
           aria-valuetext={thresholdLabel}
           onChange={(event) => onThresholdChange(Number(event.target.value))}
         />
-        <span className="threshold-value" aria-hidden="true">{threshold.toFixed(2)}</span>
+        <span className="threshold-value" aria-hidden="true">{Math.round(threshold * 100)}%</span>
       </div>
 
-      <p className="workspace-count" aria-live="polite">
+      <p className="workspace-count">
         {nodeCountInfo.visible} of {nodeCountInfo.total}
       </p>
 
@@ -76,7 +83,7 @@ export default function WorkspaceBar({
         onClick={onReset}
         disabled={resetDisabled}
       >
-        Reset
+        <Icon name="reset" /> Reset
       </button>
     </header>
   )

@@ -1,52 +1,25 @@
-.btn-icon.expand-toggle {
-  display: inline-flex;
+.expand-toggle {
+  display: flex;
   align-items: center;
   justify-content: center;
-  width: 2.25rem;
-  height: 2.25rem;
-  flex-shrink: 0;
-  padding: 0;
-  color: var(--text-secondary);
-  background: var(--surface-control);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-md);
+  gap: 7px;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 9px;
+  border: 1px solid var(--control-border);
   cursor: pointer;
-  transition:
-    background-color var(--transition-fast),
-    border-color var(--transition-fast),
-    color var(--transition-fast);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  background: transparent;
 }
-
-.btn-icon.expand-toggle:hover {
-  background: var(--state-hover-bg);
-  border-color: var(--state-hover-border);
-  color: var(--text-primary);
+.expand-toggle:hover { background: var(--state-hover-bg); }
+.expand-toggle[aria-expanded=true] {
+  background: var(--accent-primary-bg);
+  color: var(--accent-primary-text);
+  border-color: var(--accent-primary-border);
 }
-
-.btn-icon.expand-toggle:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
-}
-
-.btn-icon.expand-toggle svg {
-  width: 16px;
-  height: 16px;
-}
-
-@media (max-width: 768px) {
-  .btn-icon.expand-toggle {
-    width: 2.75rem;
-    height: 2.75rem;
-  }
-
-  .btn-icon.expand-toggle svg {
-    transform: rotate(90deg);
-  }
-}
-
-@media (max-height: 640px) {
-  .btn-icon.expand-toggle {
-    width: 2.25rem;
-    height: 2.25rem;
-  }
+@media (max-width: 600px) {
+  .expand-toggle { padding-inline: 8px; }
+  .expand-toggle span { display: none; }
 }

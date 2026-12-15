@@ -8,6 +8,10 @@ pnpm-debug.log*
 lerna-debug.log*
 
 node_modules
+coverage
+test-results
+playwright-report
+.env
 dist
 dist-ssr
 *.local
