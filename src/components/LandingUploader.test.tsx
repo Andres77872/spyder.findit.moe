@@ -29,7 +29,7 @@ describe('LandingUploader accessibility', () => {
 
     expect(input).toBeInstanceOf(HTMLInputElement)
     expect(input.getAttribute('type')).toBe('file')
-    expect(input.getAttribute('accept')).toBe('image/*')
+    expect(input.getAttribute('accept')).toBe('image/jpeg,image/png,image/gif,image/webp')
   })
 
   it('selects a file with change events and preserves selected-file UI state', () => {
@@ -44,11 +44,8 @@ describe('LandingUploader accessibility', () => {
     expect(screen.getByText(/selected file: sample\.png/i)).toBeTruthy()
   })
 
-  it('documents native file-picker activation as manual-only in jsdom', () => {
+  it('shows the media limits before upload', () => {
     renderLandingUploader()
-
-    expect(
-      screen.getByText(/native file-picker activation requires manual browser validation/i)
-    ).toBeTruthy()
+    expect(screen.getByText(/16 megapixels.*8 MiB/i)).toBeTruthy()
   })
 })

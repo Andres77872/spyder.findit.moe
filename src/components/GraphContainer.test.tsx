@@ -1,7 +1,7 @@
 import { render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import GraphContainer from './GraphContainer'
-import type { ResultItem, ViewState } from '../types'
+import { result } from '../test/fixtures'
 
 vi.mock('../Graph3DThreeJS', () => ({
   default: ({ statusText }: { statusText?: string }) => (
@@ -17,50 +17,21 @@ vi.mock('./DetailPanel', () => ({
   default: () => <div data-testid="detail-panel-mock" />,
 }))
 
-vi.mock('./ViewToggle', () => ({
-  default: ({ viewMode }: { viewMode: ViewState }) => (
-    <div data-testid="view-toggle-mock">{viewMode}</div>
-  ),
-}))
-
-const items: ResultItem[] = [
-  {
-    id: 'alpha',
-    vector: [1, 0, 0],
-    img: 'https://example.com/alpha.jpg',
-    query: 'alpha result',
-    querySimilarity: 0.95,
-    generation: 0,
-    sourcePool: 'danbooru',
-  },
-  {
-    id: 'bravo',
-    vector: [0, 1, 0],
-    img: 'https://example.com/bravo.jpg',
-    query: 'bravo result',
-    querySimilarity: 0.55,
-    generation: 0,
-    sourcePool: 'gelbooru',
-  },
-]
+const items = [result(1), result(2, 'gelbooru')]
 
 function renderGraphContainer(overrides: Partial<React.ComponentProps<typeof GraphContainer>> = {}) {
   return render(
     <GraphContainer
-      dataItems={items}
-      filteredItems={items}
-      selectedNodeId="bravo"
+      view={{ all: { items, links: [] }, items, links: [], preservedIds: new Set(['findit:2']) }}
+      selectedNodeId="findit:2"
       viewMode="graph"
       threshold={0.75}
       loading={false}
       loadingStatus={null}
       error={null}
-      nodeCountInfo={{ visible: 2, total: 2 }}
       onNodeSelect={vi.fn()}
-      onNodeClick={vi.fn()}
+      onSearchSimilar={vi.fn()}
       onViewModeChange={vi.fn()}
-      onThresholdChange={vi.fn()}
-      onReset={vi.fn()}
       onRetry={vi.fn()}
       {...overrides}
     />
@@ -83,11 +54,11 @@ describe('GraphContainer status accessibility', () => {
     expect(screen.getByText('Network failed')).toBeTruthy()
   })
 
-  it('passes preserved-state status text to the graph surface', () => {
+  it('passes preserved-state status text to the graph surface', async () => {
     renderGraphContainer()
 
-    expect(screen.getByTestId('graph3d-mock').textContent).toContain(
-      'selected item shown because selected'
+    expect((await screen.findByTestId('graph3d-mock')).textContent).toContain(
+      'One selected image is outside the current link threshold'
     )
   })
 })

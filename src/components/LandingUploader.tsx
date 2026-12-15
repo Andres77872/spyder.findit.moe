@@ -1,22 +1,38 @@
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
+import Brand from './Brand'
+import Icon from './Icon'
 import './LandingUploader.css'
 
 interface Props {
+  error?: string | null
   dragActive: boolean
-  onDragOver: (e: React.DragEvent<HTMLDivElement>) => void
-  onDragLeave: (e: React.DragEvent<HTMLDivElement>) => void
-  onDrop: (e: React.DragEvent<HTMLDivElement>) => void
+  onDragOver: (e: React.DragEvent<HTMLElement>) => void
+  onDragLeave: (e: React.DragEvent<HTMLElement>) => void
+  onDrop: (e: React.DragEvent<HTMLElement>) => void
+  onPasteFile?: (file: File) => void
   onFileChange: (e: React.ChangeEvent<HTMLInputElement>) => void
 }
 
 export default function LandingUploader({
+  error,
   dragActive,
   onDragOver,
   onDragLeave,
   onDrop,
   onFileChange,
+  onPasteFile,
 }: Props) {
   const [selectedFileName, setSelectedFileName] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!onPasteFile) return
+    function paste(event: ClipboardEvent) {
+      const file = event.clipboardData?.files[0]
+      if (file?.type.startsWith('image/')) onPasteFile?.(file)
+    }
+    window.addEventListener('paste', paste)
+    return () => window.removeEventListener('paste', paste)
+  }, [onPasteFile])
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     setSelectedFileName(e.target.files?.[0]?.name ?? null)
@@ -24,51 +40,40 @@ export default function LandingUploader({
   }
 
   return (
-    <div
-      className="landing-uploader"
+    <main
+      className={`landing${dragActive ? ' is-dragging' : ''}`}
       onDragOver={onDragOver}
       onDragEnter={onDragOver}
       onDragLeave={onDragLeave}
       onDrop={onDrop}
     >
-      <input
-        id="landing-upload-input"
-        className="sr-only landing-upload-input"
-        type="file"
-        accept="image/*"
-        onChange={handleFileChange}
-        aria-describedby="landing-upload-description landing-upload-file-types landing-upload-status landing-upload-jsdom-note"
-      />
-      <label htmlFor="landing-upload-input" className={`upload-area${dragActive ? ' active' : ''}`}>
-        <span className="sr-only">Upload image file</span>
-        <div className="upload-icon">
-          <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-               strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
-            <polyline points="17 8 12 3 7 8"/>
-            <line x1="12" y1="3" x2="12" y2="15"/>
-          </svg>
+      <header>
+        <Brand />
+        <a href="https://github.com/Andres77872/spyder.findit.moe" target="_blank" rel="noopener noreferrer">
+          View on GitHub <Icon name="external" size={15} />
+        </a>
+      </header>
+      <div className="landing-shell">
+        <img src="/map-preview.svg" className="landing-illustration" alt="" width="432" height="165" />
+        <h2>Find images that <span>look alike.</span></h2>
+        <p className="landing-lead">Start with one image. Compare matches, inspect their sources and follow connections across a visual map.</p>
+        <div className="landing-panel">
+          <input id="landing-upload-input" className="sr-only landing-upload-input"
+            type="file" accept="image/jpeg,image/png,image/gif,image/webp"
+            onChange={handleFileChange} aria-label="Upload image file"
+            aria-describedby="landing-upload-description landing-upload-file-types landing-upload-status" />
+          <label htmlFor="landing-upload-input" className="upload-area">
+            <span className="ui-btn ui-btn-primary"><Icon name="upload" /> Choose image</span>
+            <span id="landing-upload-description">
+              {dragActive ? 'Drop your image here' : 'Drag and drop or paste an image'}
+            </span>
+          </label>
         </div>
-        <div className="landing-content">
-          <h1 className="app-title">
-            <span className="title-find">Find</span>
-            <span className="title-it">It</span>
-          </h1>
-          <p className="app-subtitle">Visual Image Search Engine</p>
-          <div className="upload-instructions">
-            <p id="landing-upload-description" className="main-instruction">
-              Drop an image here or click to browse
-            </p>
-            <p id="landing-upload-file-types" className="file-types">Supports: JPG, PNG, GIF, WebP</p>
-            <p id="landing-upload-status" className="selected-file-status" aria-live="polite">
-              {selectedFileName ? `Selected file: ${selectedFileName}` : 'No file selected'}
-            </p>
-            <p id="landing-upload-jsdom-note" className="sr-only">
-              Native file-picker activation requires manual browser validation.
-            </p>
-          </div>
-        </div>
-      </label>
-    </div>
+        <p id="landing-upload-file-types">JPG, PNG, GIF or WebP · Up to 16 megapixels · Under 8 MiB</p>
+        <p id="landing-upload-status" aria-live="polite">
+          {error ? <span role="alert">{error}</span> : selectedFileName && `Selected file: ${selectedFileName}`}
+        </p>
+      </div>
+    </main>
   )
 }

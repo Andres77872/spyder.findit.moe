@@ -1,80 +1,25 @@
-.btn-icon {
-  background: var(--surface-panel-strong);
-  border: 1px solid var(--border-default);
-  padding: 0.5rem;
-  cursor: pointer;
-  color: var(--text-secondary);
-  transition: background-color var(--transition-fast), border-color var(--transition-fast);
-  border-radius: var(--radius-md);
+.expand-toggle {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 36px;
+  gap: 7px;
   height: 36px;
+  padding: 0 12px;
+  border-radius: 9px;
+  border: 1px solid var(--control-border);
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  background: transparent;
 }
-
-.btn-icon:hover {
-  background: var(--state-hover-bg);
-  color: var(--text-primary);
-  border-color: var(--state-hover-border);
+.expand-toggle:hover { background: var(--state-hover-bg); }
+.expand-toggle[aria-expanded=true] {
+  background: var(--accent-primary-bg);
+  color: var(--accent-primary-text);
+  border-color: var(--accent-primary-border);
 }
-
-.btn-icon svg {
-  width: 16px;
-  height: 16px;
-}
-
-.expand-toggle {
-  margin-left: 0;
-}
-
-.expand-toggle:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
-}
-
-.app-container.loaded .expand-toggle {
-  position: absolute;
-  top: 1rem;
-  left: 340px;
-  z-index: 20;
-  margin: 0;
-  transform: translateX(-50%);
-  transition: left var(--transition-slow);
-}
-
-.app-container.loaded.expanded .expand-toggle {
-  left: 1rem;
-  transform: translateX(0);
-}
-
-.app-container.loaded.expanded .expand-toggle svg {
-  transform: rotate(180deg);
-}
-
-@media (max-width: 768px) {
-  .expand-toggle {
-    position: absolute;
-    top: 0.75rem;
-    right: 0.75rem;
-    left: auto;
-    z-index: 120;
-    width: 44px;
-    height: 44px;
-    margin: 0;
-    transform: none;
-    background: var(--surface-panel-strong);
-    box-shadow: var(--shadow-floating);
-  }
-
-  .app-container.loaded .expand-toggle,
-  .app-container.loaded.expanded .expand-toggle {
-    left: auto;
-    right: 0.75rem;
-    transform: none;
-  }
-
-  .app-container.loaded.expanded .expand-toggle svg {
-    transform: rotate(90deg);
-  }
+@media (max-width: 600px) {
+  .expand-toggle { padding-inline: 8px; }
+  .expand-toggle span { display: none; }
 }

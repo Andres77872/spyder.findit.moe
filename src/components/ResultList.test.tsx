@@ -1,58 +1,31 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import ResultList from './ResultList'
-import type { GraphLink, ResultItem, SortBy } from '../types'
+import type { GraphLink, SortBy } from '../types'
+import { result } from '../test/fixtures'
 
 const scrollToIndex = vi.fn()
 
 vi.mock('@tanstack/react-virtual', () => ({
   useVirtualizer: ({ count }: { count: number }) => ({
-    getTotalSize: () => count * 72,
+    getTotalSize: () => count * 78,
     getVirtualItems: () =>
       Array.from({ length: count }, (_, index) => ({
         index,
         key: index,
-        start: index * 72,
-        size: 72,
+        start: index * 78,
+        size: 78,
       })),
     measureElement: vi.fn(),
     scrollToIndex,
   }),
 }))
 
-const items: ResultItem[] = [
-  {
-    id: 'alpha',
-    vector: [1, 0, 0],
-    img: 'https://example.com/alpha.jpg',
-    query: 'alpha result',
-    querySimilarity: 0.95,
-    generation: 0,
-    sourcePool: 'danbooru',
-  },
-  {
-    id: 'bravo',
-    vector: [0, 1, 0],
-    img: 'https://example.com/bravo.jpg',
-    query: 'bravo result',
-    querySimilarity: 0.85,
-    generation: 0,
-    sourcePool: 'gelbooru',
-  },
-  {
-    id: 'charlie',
-    vector: [0, 0, 1],
-    img: 'https://example.com/charlie.jpg',
-    query: 'charlie result',
-    querySimilarity: 0.75,
-    generation: 0,
-    sourcePool: 'zerochan',
-  },
-]
+const items = [result(1), result(2, 'gelbooru'), result(3, 'zerochan')]
 
 const links: GraphLink[] = [
-  { source: 'alpha', target: 'bravo', value: 0.8 },
-  { source: 'bravo', target: 'charlie', value: 0.7 },
+  { source: 'findit:1', target: 'findit:2', value: 0.8 },
+  { source: 'findit:2', target: 'findit:3', value: 0.7 },
 ]
 
 function renderResultList(overrides: Partial<React.ComponentProps<typeof ResultList>> = {}) {
@@ -77,7 +50,7 @@ function renderResultList(overrides: Partial<React.ComponentProps<typeof ResultL
 }
 
 function resultRow(name: RegExp) {
-  return screen.getByRole('listitem', { name })
+  return screen.getByRole('option', { name })
 }
 
 describe('ResultList keyboard navigation', () => {
@@ -87,8 +60,8 @@ describe('ResultList keyboard navigation', () => {
 
   it('moves focus to the next result on ArrowDown without selecting it', () => {
     const { onSelect } = renderResultList()
-    const first = resultRow(/alpha result/i)
-    const second = resultRow(/bravo result/i)
+    const first = resultRow(/danbooru #1/i)
+    const second = resultRow(/gelbooru #2/i)
 
     first.focus()
     const eventPrevented = !fireEvent.keyDown(first, { key: 'ArrowDown', code: 'ArrowDown' })
@@ -101,8 +74,8 @@ describe('ResultList keyboard navigation', () => {
 
   it('moves focus to the previous result on ArrowUp without selecting it', () => {
     const { onSelect } = renderResultList()
-    const second = resultRow(/bravo result/i)
-    const first = resultRow(/alpha result/i)
+    const second = resultRow(/gelbooru #2/i)
+    const first = resultRow(/danbooru #1/i)
 
     second.focus()
     const eventPrevented = !fireEvent.keyDown(second, { key: 'ArrowUp', code: 'ArrowUp' })
@@ -115,19 +88,19 @@ describe('ResultList keyboard navigation', () => {
 
   it('selects the focused result on Enter', () => {
     const { onSelect } = renderResultList()
-    const second = resultRow(/bravo result/i)
+    const second = resultRow(/gelbooru #2/i)
 
     second.focus()
     const eventPrevented = !fireEvent.keyDown(second, { key: 'Enter', code: 'Enter' })
 
     expect(eventPrevented).toBe(true)
     expect(onSelect).toHaveBeenCalledTimes(1)
-    expect(onSelect).toHaveBeenCalledWith('bravo')
+    expect(onSelect).toHaveBeenCalledWith('findit:2')
   })
 
   it('keeps focus on the first result at the ArrowUp boundary', () => {
     const { onSelect } = renderResultList()
-    const first = resultRow(/alpha result/i)
+    const first = resultRow(/danbooru #1/i)
 
     first.focus()
     const eventPrevented = !fireEvent.keyDown(first, { key: 'ArrowUp', code: 'ArrowUp' })
@@ -140,7 +113,7 @@ describe('ResultList keyboard navigation', () => {
 
   it('keeps focus on the last result at the ArrowDown boundary', () => {
     const { onSelect } = renderResultList()
-    const last = resultRow(/charlie result/i)
+    const last = resultRow(/zerochan #3/i)
 
     last.focus()
     const eventPrevented = !fireEvent.keyDown(last, { key: 'ArrowDown', code: 'ArrowDown' })
@@ -151,13 +124,21 @@ describe('ResultList keyboard navigation', () => {
     expect(onSelect).not.toHaveBeenCalled()
   })
 
+  it('distinguishes a missing average from a measured zero', () => {
+    renderResultList({
+      sortBy: 'avgSimilarity', links: [{ source: 'findit:1', target: 'findit:2', value: 0 }],
+    })
+    expect(resultRow(/danbooru #1/i).getAttribute('aria-label')).toContain('Average connection 0.0%')
+    expect(resultRow(/zerochan #3/i).getAttribute('aria-label')).toContain('No connections')
+  })
+
   it('renders preserved-by-threshold text in visible and accessible row text', () => {
     renderResultList({
-      selectedId: 'charlie',
-      preservedIds: new Set(['charlie']),
+      selectedId: 'findit:3',
+      preservedIds: new Set(['findit:3']),
     })
 
-    const preserved = resultRow(/charlie result/i)
+    const preserved = resultRow(/zerochan #3/i)
 
     expect(preserved.getAttribute('aria-label')).toMatch(/shown because selected despite current threshold/i)
     expect(

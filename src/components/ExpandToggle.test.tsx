@@ -3,12 +3,12 @@ import { describe, expect, it, vi } from 'vitest'
 import ExpandToggle from './ExpandToggle'
 
 describe('ExpandToggle accessibility', () => {
-  it('names the collapsed mobile/desktop drawer control and exposes controlled region state', () => {
+  it('names the query settings control and exposes controlled region state', () => {
     const onToggle = vi.fn()
 
     render(<ExpandToggle expanded={false} onToggle={onToggle} />)
 
-    const toggle = screen.getByRole('button', { name: /hide sidebar controls drawer/i })
+    const toggle = screen.getByRole('button', { name: /hide query settings/i })
 
     expect(toggle.getAttribute('aria-controls')).toBe('app-sidebar')
     expect(toggle.getAttribute('aria-expanded')).toBe('true')
@@ -18,10 +18,10 @@ describe('ExpandToggle accessibility', () => {
     expect(onToggle).toHaveBeenCalledTimes(1)
   })
 
-  it('updates label and expanded state when the drawer is hidden', () => {
+  it('updates label and expanded state when the query bar is hidden', () => {
     render(<ExpandToggle expanded={true} onToggle={vi.fn()} />)
 
-    const toggle = screen.getByRole('button', { name: /show sidebar controls drawer/i })
+    const toggle = screen.getByRole('button', { name: /show query settings/i })
 
     expect(toggle.getAttribute('aria-controls')).toBe('app-sidebar')
     expect(toggle.getAttribute('aria-expanded')).toBe('false')
